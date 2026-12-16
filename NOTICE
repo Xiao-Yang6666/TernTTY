@@ -1,0 +1,8 @@
+TernTTY
+Copyright 2026 TernTTY contributors
+https://github.com/Xiao-Yang6666/TernTTY
+
+TernTTY is licensed under the Apache License, Version 2.0.
+Third-party components remain under their respective licenses.
+These include Tauri, xterm.js, Lucide, SQLite, Wasmi, ring, RustCrypto and Zstandard.
+OpenSSH and ClamAV are invoked as external tools and are not included in this distribution.

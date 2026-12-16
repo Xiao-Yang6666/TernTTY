@@ -1,0 +1,455 @@
+use crate::{
+    policy::{self, Action, Decision},
+    sftp::Sftp,
+    ssh,
+    store::{Access, Store, now, protect, uid},
+};
+use anyhow::{Context, Result, bail, ensure};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    io::{BufRead, Write},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::sync::oneshot;
+
+const ADDRESS: &str = if cfg!(debug_assertions) {
+    "127.0.0.1:17843"
+} else {
+    "127.0.0.1:17842"
+};
+pub fn endpoint() -> String {
+    format!("http://{ADDRESS}/mcp")
+}
+const TTL: u64 = 90;
+
+pub struct Pending {
+    pub info: Value,
+    pub sender: oneshot::Sender<bool>,
+}
+pub struct Backend {
+    pub db: Store,
+    pub pending: HashMap<String, Pending>,
+    pub enabled: bool,
+    pub token: String,
+    pub error: String,
+    pub epoch: u64,
+    next_ticket: u64,
+}
+impl Backend {
+    pub fn new(db: Store) -> Result<Self> {
+        let load_token = || -> Result<String> {
+            Ok(match db.get("mcp_key")? {
+                Some(token) => protect(&token, false)?,
+                None => {
+                    let token = uid() + &uid();
+                    db.put("mcp_key", &protect(&token, true)?)?;
+                    token
+                }
+            })
+        };
+        let mut enabled = db.get("mcp_start")?.or(db.get("enabled")?).as_deref() == Some("1");
+        db.put("mcp_start", if enabled { "1" } else { "0" })?;
+        let mut error = String::new();
+        let token = match load_token() {
+            Ok(v) => v,
+            Err(_) => {
+                enabled = false;
+                error = "系统凭据库不可用，请解锁后重启应用".into();
+                uid() + &uid()
+            }
+        };
+        Ok(Self {
+            db,
+            pending: HashMap::new(),
+            enabled,
+            token,
+            error,
+            epoch: 0,
+            next_ticket: 0,
+        })
+    }
+    pub fn invalidate(&mut self) {
+        self.epoch += 1;
+        self.pending.clear();
+    }
+    pub fn set_enabled(&mut self, value: bool, rotate: bool) -> Result<()> {
+        if !value && self.error.starts_with("MCP 端口占用") {
+            self.error.clear();
+        }
+        ensure!(self.error.is_empty() || !value, "{}", self.error);
+        if rotate {
+            let token = uid() + &uid();
+            self.db.put("mcp_key", &protect(&token, true)?)?;
+            self.token = token;
+        }
+        self.db.put("enabled", if value { "1" } else { "0" })?;
+        self.enabled = value;
+        self.invalidate();
+        self.db.log(
+            "MCP",
+            "接入设置",
+            if rotate {
+                "令牌已重置"
+            } else if value {
+                "已启用"
+            } else {
+                "已暂停"
+            },
+        )?;
+        Ok(())
+    }
+    pub fn answer(&mut self, id: &str, yes: bool) -> Result<()> {
+        let item = self.pending.remove(id).context("审批已失效")?;
+        ensure!(
+            item.info["expires"].as_u64().unwrap_or(0) > now(),
+            "审批已过期"
+        );
+        item.sender
+            .send(yes)
+            .map_err(|_| anyhow::anyhow!("请求已结束"))
+    }
+}
+pub type Hub = Arc<Mutex<Backend>>;
+
+struct Ticket {
+    hub: Hub,
+    id: String,
+}
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        if let Ok(mut app) = self.hub.lock() {
+            app.pending.remove(&self.id);
+        }
+    }
+}
+
+fn tools() -> Value {
+    let mut list = vec![];
+    for (name, desc, fields) in [
+        (
+            "list_devices",
+            "列出已授权的 SSH 设备、权限、文件目录和支持的命令",
+            vec![],
+        ),
+        (
+            "exec_command",
+            "在设备上执行单条内置命令，命令模板见 list_devices",
+            vec!["device", "command"],
+        ),
+        (
+            "list_dir",
+            "查看授权目录的文件列表，使用绝对路径",
+            vec!["device", "path"],
+        ),
+        (
+            "read_file",
+            "读取 UTF-8 文本，最多 64 KiB",
+            vec!["device", "path"],
+        ),
+        (
+            "write_file",
+            "新建 UTF-8 文件，覆盖已有文件须显式开启 overwrite 并经人工批准",
+            vec!["device", "path", "content"],
+        ),
+        ("make_dir", "在授权目录下新建目录", vec!["device", "path"]),
+    ] {
+        let mut properties = json!({});
+        for field in &fields {
+            properties[*field] = json!({"type":"string"});
+        }
+        if name == "write_file" {
+            properties["overwrite"] = json!({"type":"boolean","default":false});
+        }
+        list.push(json!({"name":name,"description":desc,"inputSchema":{"type":"object","properties":properties,"required":fields,"additionalProperties":false}}));
+    }
+    json!({"tools":list})
+}
+async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
+    let name = params["name"].as_str().context("缺少工具名称")?;
+    if name == "list_devices" {
+        let app = hub.lock().unwrap();
+        ensure!(app.enabled && app.epoch == epoch, "授权已变更");
+        let devices:Vec<_>=app.db.devices()?.into_iter().filter(|dev|dev.access!=Access::Off).map(|dev|{
+            json!({"device":dev.id,"name":dev.name,"access":dev.access,"approval":dev.mode,"root":dev.root})
+        }).collect();
+        app.db.log("MCP", "list_devices", "已查询")?;
+        return Ok(
+            json!({"devices":devices,"queries":policy::READ,"service_queries":["systemctl status","systemctl is-active","systemctl is-enabled"],"management_requires_all_and_confirmation":policy::MANAGE}),
+        );
+    }
+    let mut args = params["arguments"].as_object().context("缺少参数")?.clone();
+    let id = args
+        .remove("device")
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .context("缺少设备 ID")?;
+    let kind = match name {
+        "exec_command" => "exec",
+        "list_dir" => "list",
+        "read_file" => "read",
+        "write_file" => "write",
+        "make_dir" => "mkdir",
+        _ => bail!("未知工具"),
+    };
+    args.insert("kind".into(), json!(kind));
+    let action: Action = serde_json::from_value(Value::Object(args))?;
+    let summary = action.summary();
+    let (dev, secret, waiting) = {
+        let mut app = hub.lock().unwrap();
+        ensure!(app.enabled && epoch == app.epoch, "授权已变更");
+        let (dev, secret) = app.db.device(&id).context("设备不可用")?;
+        let wait = match policy::decide(&dev, &action) {
+            Decision::Deny(reason) => {
+                app.db
+                    .log(&dev.name, &summary, &format!("已拦截 · {reason}"))?;
+                bail!("{reason}")
+            }
+            Decision::Allow(reason) => {
+                app.db
+                    .log(&dev.name, &summary, &format!("自动允许 · {reason}"))?;
+                None
+            }
+            Decision::Ask(reason) => {
+                ensure!(app.pending.len() < 24, "待审批队列已满");
+                let (sender, rx) = oneshot::channel();
+                let key = uid();
+                app.next_ticket += 1;
+                let info = json!({"id":key,"order":app.next_ticket,"device":dev.name,"host":dev.host,"summary":summary,"reason":reason,
+                    "expires":now()+TTL,"action":action,"access":dev.access,"mode":dev.mode});
+                app.db.log(&dev.name, &summary, "待确认")?;
+                app.pending.insert(key.clone(), Pending { info, sender });
+                Some((
+                    Ticket {
+                        hub: hub.clone(),
+                        id: key,
+                    },
+                    rx,
+                ))
+            }
+        };
+        (dev, secret, wait)
+    };
+    if let Some((_ticket, rx)) = waiting {
+        let outcome = match tokio::time::timeout(Duration::from_secs(TTL), rx).await {
+            Ok(Ok(true)) => "批准一次",
+            Ok(Ok(false)) => "已拒绝",
+            Ok(Err(_)) => "授权变更，审批取消",
+            Err(_) => "审批超时",
+        };
+        hub.lock().unwrap().db.log(&dev.name, &summary, outcome)?;
+        ensure!(outcome == "批准一次", "{outcome}");
+    }
+    {
+        let app = hub.lock().unwrap();
+        ensure!(
+            app.enabled && epoch == app.epoch && app.db.device(&id)?.0 == dev,
+            "授权或设备已变更"
+        );
+    }
+    let run = async {
+        match &action {
+            Action::Exec { command } => ssh::exec(&dev, &secret, command).await,
+            _ => {
+                let mut client = Sftp::connect(&dev, &secret).await?;
+                ensure!(hub.lock().unwrap().epoch == epoch, "设备授权已撤销");
+                client.agent(&action).await
+            }
+        }
+    };
+    let result = tokio::time::timeout(Duration::from_secs(50), run)
+        .await
+        .context("操作超时，远端状态待核对")
+        .and_then(|v| v);
+    let status = match &result {
+        Ok(value) => value["exitCode"]
+            .as_i64()
+            .map(|code| format!("退出码 {code}"))
+            .unwrap_or("已完成".into()),
+        Err(_) => "执行失败".into(),
+    };
+    hub.lock().unwrap().db.log(&dev.name, &summary, &status)?;
+    result
+}
+
+async fn dispatch(hub: &Hub, msg: Value, epoch: u64) -> Option<Value> {
+    let id = &msg["id"];
+    let error = |code: i32, reason: &str| json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":reason}});
+    if msg["jsonrpc"] != "2.0" || !msg["method"].is_string() {
+        return Some(error(-32600, "Invalid Request"));
+    }
+    msg.get("id")?;
+    let result = match msg["method"].as_str()? {
+        "initialize" => {
+            let supported = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+            let version = msg["params"]["protocolVersion"]
+                .as_str()
+                .filter(|v| supported.contains(v))
+                .unwrap_or("2025-11-25");
+            json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"terntty","version":env!("CARGO_PKG_VERSION")}})
+        }
+        "ping" => json!({}),
+        "tools/list" => tools(),
+        "tools/call" => match call(hub, &msg["params"], epoch).await {
+            Ok(value) => {
+                json!({"content":[{"type":"text","text":value.to_string()}],"isError":value["exitCode"].as_i64().is_some_and(|code|code!=0)})
+            }
+            Err(err) => json!({"content":[{"type":"text","text":err.to_string()}],"isError":true}),
+        },
+        _ => return Some(error(-32601, "Method not found")),
+    };
+    Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
+}
+async fn http(State(hub): State<Hub>, headers: HeaderMap, Json(msg): Json<Value>) -> Response {
+    if headers.get("host").and_then(|v| v.to_str().ok()) != Some(ADDRESS)
+        || headers.contains_key("origin")
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let epoch = {
+        let app = hub.lock().unwrap();
+        if !app.enabled
+            || headers.get("authorization").and_then(|v| v.to_str().ok())
+                != Some(&format!("Bearer {}", app.token))
+        {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        app.epoch
+    };
+    match dispatch(&hub, msg, epoch).await {
+        Some(value) => Json(value).into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
+    }
+}
+pub async fn serve(hub: Hub) {
+    let router = Router::new()
+        .route("/mcp", post(http))
+        .layer(axum::extract::DefaultBodyLimit::max(524288))
+        .with_state(hub.clone());
+    loop {
+        while !hub.lock().unwrap().enabled {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let listener = match tokio::net::TcpListener::bind(ADDRESS).await {
+            Ok(listener) => {
+                hub.lock().unwrap().error.clear();
+                listener
+            }
+            Err(_) => {
+                hub.lock().unwrap().error = "MCP 端口占用，正在重试".into();
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                continue;
+            }
+        };
+        let status = hub.clone();
+        let _ = axum::serve(listener, router.clone())
+            .with_graceful_shutdown(async move {
+                while status.lock().unwrap().enabled {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            })
+            .await;
+    }
+}
+
+pub fn bridge() -> Result<()> {
+    let token = std::env::var("SSH_AS_TOKEN").context("请从桌面应用复制 MCP 接入配置")?;
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(150))
+        .build()?;
+    let mut stdout = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let msg: Value = serde_json::from_str(&line)?;
+        let reply = client
+            .post(endpoint())
+            .bearer_auth(&token)
+            .header("Accept", "application/json, text/event-stream")
+            .json(&msg)
+            .send()
+            .context("请运行 TernTTY 桌面应用")?
+            .error_for_status()?;
+        if reply.status().as_u16() != 202 {
+            let value: Value = reply.json()?;
+            writeln!(stdout, "{value}")?;
+            stdout.flush()?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{Device, Mode};
+    #[tokio::test(start_paused = true)]
+    async fn timeout_denies_and_clears_ticket() -> Result<()> {
+        let db = Store::open(std::path::Path::new(":memory:"))?;
+        let dev = db.save(
+            Device {
+                name: "example".into(),
+                host: "example".into(),
+                access: Access::All,
+                mode: Mode::Full,
+                ..Default::default()
+            },
+            None,
+        )?;
+        let mut backend = Backend::new(db)?;
+        backend.enabled = true;
+        let hub = Arc::new(Mutex::new(backend));
+        let params = json!({"name":"exec_command","arguments":{"device":dev.id,"command":"systemctl restart example"}});
+        let error = call(&hub, &params, 0).await.unwrap_err();
+        assert_eq!(error.to_string(), "审批超时");
+        assert!(hub.lock().unwrap().pending.is_empty());
+        Ok(())
+    }
+    #[tokio::test]
+    async fn approval_is_single_use_and_revocable() -> Result<()> {
+        let db = Store::open(std::path::Path::new(":memory:"))?;
+        let dev = db.save(
+            Device {
+                name: "test".into(),
+                host: "test".into(),
+                access: Access::Read,
+                mode: Mode::Ask,
+                ..Default::default()
+            },
+            None,
+        )?;
+        let mut backend = Backend::new(db)?;
+        backend.enabled = true;
+        let hub = Arc::new(Mutex::new(backend));
+        for revoked in [false, true] {
+            let params =
+                json!({"name":"exec_command","arguments":{"device":dev.id,"command":"pwd"}});
+            let task = call(&hub, &params, 0);
+            tokio::pin!(task);
+            tokio::select! {_=&mut task=>panic!("must wait"),_=tokio::time::sleep(Duration::from_millis(10))=>{}}
+            {
+                let mut app = hub.lock().unwrap();
+                let key = app.pending.keys().next().unwrap().clone();
+                if revoked {
+                    app.invalidate()
+                } else {
+                    app.answer(&key, false)?
+                }
+                assert!(app.answer(&key, true).is_err());
+            }
+            assert!(task.await.is_err());
+        }
+        Ok(())
+    }
+}

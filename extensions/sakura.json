@@ -1,0 +1,38 @@
+{
+  "api": 1,
+  "kind": "theme",
+  "id": "community.sakura",
+  "name": "暮樱",
+  "mode": "dark",
+  "ui": {
+    "bg": "#201820",
+    "panel": "#2b202b",
+    "text": "#ffeef4",
+    "muted": "#c9adbf",
+    "accent": "#ffa5c6"
+  },
+  "terminal": {
+    "background": "#1e161f",
+    "foreground": "#ffe5ee",
+    "cursor": "#ffabc9",
+    "selectionBackground": "#603c53",
+    "ansi": [
+      "#46405e",
+      "#ff899d",
+      "#8ce2c5",
+      "#f5d38f",
+      "#90b6ff",
+      "#ff99c1",
+      "#8adceb",
+      "#e3daf5",
+      "#9489b5",
+      "#ffa6bd",
+      "#a9f6d1",
+      "#ffe2ad",
+      "#b3cbff",
+      "#e6c3ff",
+      "#a8f4ff",
+      "#ffffff"
+    ]
+  }
+}

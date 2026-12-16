@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <vendor>TernTTY</vendor>
+  <action id="app.terntty.backup">
+    <description>Access TernTTY backups</description>
+    <message>Authenticate to access TernTTY backups</message>
+    <message xml:lang="zh_CN">验证本机身份以访问 TernTTY 备份</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_self</allow_active></defaults>
+  </action>
+</policyconfig>

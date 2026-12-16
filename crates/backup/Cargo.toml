@@ -1,0 +1,13 @@
+[package]
+name="tern-backup"
+version="1.0.0"
+edition="2024"
+license = "Apache-2.0"
+repository = "https://github.com/Xiao-Yang6666/TernTTY"
+
+[dependencies]
+anyhow="1"
+argon2={version="0.5",features=["zeroize"]}
+ring="0.17"
+zeroize="1"
+zstd="0.13"

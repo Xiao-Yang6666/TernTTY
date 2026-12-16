@@ -1,0 +1,30 @@
+{
+  "name": "terntty",
+  "private": true,
+  "license": "Apache-2.0",
+  "repository": "github:Xiao-Yang6666/TernTTY",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "screenshots": "npm run build && node tests/screenshots.mjs",
+    "test": "npm run build && node --test tests/extensions.test.mjs && node tests/ui.mjs",
+    "plugins:build": "cargo build --manifest-path plugins/Cargo.toml --release --locked --target wasm32-unknown-unknown",
+    "plugins:test": "cargo test --locked --manifest-path plugins/Cargo.toml",
+    "plugins:index": "node plugins/pack.mjs index extensions/logs.tern extensions/clam.tern extensions/overview.tern extensions/sakura.json extensions/utc.json extensions/uptime.json > extensions/index.json",
+    "dev": "npm run build && cargo run",
+    "release": "npm run build && cargo build --release"
+  },
+  "dependencies": {
+    "@xterm/xterm": "6.0.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-search": "0.16.0",
+    "@tauri-apps/api": "^2.8.0",
+    "@tauri-apps/plugin-dialog": "^2.4.0",
+    "lucide": "^0.562.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.0",
+    "pngjs": "^7.0.0",
+    "playwright-core": "^1.56.0"
+  }
+}

@@ -1,0 +1,120 @@
+<p align="center"><img src="../icons/terntty.png" alt="TernTTY" width="92"></p>
+
+# TernTTY 使用与构建指南
+
+一个窗口管理 SSH、SFTP、本地终端和本机 MCP 服务。Windows 支持 PowerShell 和 WSL，Linux 和 macOS 使用本机 Shell。核心由 Rust 和 Tauri 2 实现，终端使用 xterm.js。
+
+## 开始使用
+
+- Windows x64 双击 Setup.exe 安装，升级前先在托盘退出旧版。依赖系统 OpenSSH、WebView2 和 ConPTY。安装版沿用本机 SSH-AS 数据目录，卸载保留数据。Portable.zip 解压到可写目录，保留 WebView2Loader.dll 和 portable-data。绿色版与安装版数据独立，保存的凭据依赖原系统账号，不要分享用过的绿色版目录。
+- Ubuntu 22.04 x64 使用 `sudo apt install ./TernTTY-0.6.0-Linux-amd64.deb`。需要有图形桌面、Secret Service 和 polkit 身份验证代理。其他发行版未验证。
+- macOS 在对应平台构建 DMG 后，将 TernTTY.app 拖到应用程序。使用系统钥匙串。macOS 本机日志检测暂不可用。
+- 首次运行可选择主题、添加设备、进入本地终端或恢复备份。老用户在「设置 → 通用」重看引导。登录系统时后台启动和启动时启用 MCP 独立设置。后台启动不自动恢复 SSH 标签。MCP 接入页的开关只影响当前运行。
+
+## 备份与恢复
+
+在「设置 → 备份」通过系统身份验证解锁。Windows 使用 Windows Hello 或 PIN，macOS 使用设备所有者认证，Linux 使用 polkit 的 auth_self。用户取消或系统验证不可用时保持锁定。验证通过后 5 分钟、切页或隐藏窗口自动锁定。此验证只保护应用内的备份操作，不加密整台电脑或当前 SQLite 配置库。
+
+手动备份和定时备份都使用 .ternbak。备份密码至少 10 个字符，请保存在独立的密码管理器中。使用 Zstd 22 级压缩、Argon2id 派生密钥（64 MiB，3 轮，并行度 4）与 AES-256-GCM 认证加密。每包独立生成盐和随机数，解压上限 8 MiB。请只导入可信备份。
+
+- 只备份设备连接配置、分组、偏好、常用命令和插件清单。常用命令请勿写入密码。密钥路径与 SSH 别名是引用，实际密钥文件、SSH 配置和登录密码需另行配置。不会导出 MCP 令牌、审批权限、计划凭据、日志、会话或插件程序。
+- 点击「解密并合并」后保留本地新增设备。相同设备以 ID 匹配，同名同组且连接相同的副本去重。普通新增项直接合并，分组、设备或偏好冲突时可逐项或批量保留本地或用备份覆盖。连接变化时清空旧凭据并关闭该设备的 MCP 权限。已有会话不会切换目标，修改后请重新连接。插件在「插件 → 从备份恢复插件」逐个查找、检查签名和重新授权。
+- WebDAV 需要已存在的 HTTPS 目录及应用密码。GitHub 和 Gitee 使用 owner/repo 和仅对目标仓库授权的令牌，写入默认分支的 terntty-backups 目录。请使用私有仓库。公开仓库需再次输入仓库全名，无法核实可见性时拒绝写入。云端手动恢复先读取文件列表。服务端可能限制文件大小和单次列表数量。
+- OneDrive 仅使用 [应用文件夹](https://learn.microsoft.com/en-us/graph/onedrive-sharepoint-appfolder)，Google Drive 使用 [应用数据目录](https://developers.google.com/workspace/drive/api/guides/appdata)。请始终使用相同应用 ID 和账号。可在界面指定桌面 OAuth 客户端，或构建时设置 TERN_MICROSOFT_CLIENT_ID、TERN_GOOGLE_CLIENT_ID 和 TERN_GOOGLE_CLIENT_SECRET。使用 [微软公共客户端](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) 配置 localhost 重定向，Google 启用 Drive API 和 [桌面 OAuth 客户端](https://developers.google.com/identity/protocols/oauth2/native-app)。桌面包中的客户端信息可以被提取，切勿嵌入服务账号密钥或服务端私密凭据。
+- 默认不启用计划。可选每 1、6、12、24 或 168 小时一次，保存会替换当前计划。应用需运行，错过后下次运行补一次。明确勾选允许后，计划密码、目标和令牌由 Windows DPAPI 或系统钥匙串密钥保护，停用计划时移除。定时写入仓库每次复核私有状态。备份文件不自动删除，需自行管理空间和仓库历史。
+
+## 日常使用
+
+- 点击「新建 SSH」手动录入设备，或只勾选需要的 SSH 配置别名。支持密码、私钥文件、SSH Agent 和系统 SSH 配置。
+- 首页可搜索、收藏、拖动设备分组。点击设备返回已有会话，悬停后点击加号可另开标签。点击顶部「＋」回到连接首页。
+- SSH 登录后自动加载 SFTP。Linux 指标来自当前设备的 /proc 和根分区。文件和指标各用独立的 SSH 连接，均可在设置中关闭。某些交互式认证或非标准提示符可能需要手动打开文件。
+- 隧道将本机回环端口转发到当前设备的回环端口。每条本地连接单独使用 OpenSSH，关闭对应会话后停止，无需开放局域网监听。
+- 点击右下角齿轮配置终端、常用命令与 MCP。关闭窗口会保留会话，退出托盘程序会断开连接。
+
+| 快捷键 | 作用 |
+| --- | --- |
+| Ctrl + Shift + T | 新建连接 |
+| Ctrl + Shift + K | 搜索设备 |
+| Ctrl + Shift + D | 左右分屏 |
+| Ctrl + Shift + F | 搜索终端输出 |
+| Ctrl + Shift + W | 关闭当前分屏 |
+| F2 | 重命名当前标签 |
+| Alt + / | 唤起命令补全 |
+| ↑、↓、Tab、Esc | 选择、填入或关闭补全 |
+
+## 插件中心
+
+打开「设置 → 插件 → 发现」。初次使用不会安装任何功能插件。程序旁的 extensions 目录提供离线安装包，可单独移除。只保留 TernTTY.exe 与 WebView2Loader.dll 仍能使用终端和六套内置主题。
+
+- 「日志检测」和「病毒扫描」可独立安装。安装时选择授权目标，未勾选则保持停用。日志支持本机 Windows、Linux 和已保存的 Linux SSH 设备，病毒扫描需要 Linux SSH 设备。
+- 启用后从状态栏打开工具面板。启用多个插件时可以在面板顶部切换。可在「已安装」中修改权限、停用或卸载。停用会撤销授权，卸载会清理本机该插件的提醒，操作记录仍然保留。0.4 版本的定时检查需重新授权并开启。
+- 插件只接收指定能力的数据。宿主执行固定的数据采集或检查操作，签名的 WebAssembly 模块负责处理结果。没有通用 Shell、网络、文件系统、凭据、MCP 或 DOM 接口。自签名插件首次安装需要自行核对发布者和公钥指纹，签名不能证明插件判断正确。
+- 支持从文件导入 .tern 或 .json。要读取社区仓库，选择「插件源」，填写公开 GitHub 仓库的 owner/repo。应用按需下载该仓库 main 分支 extensions 下的 index.json 和包，并校验 SHA-256。留空切回本地。更新需要原签名密钥、更高版本和新的目标授权。不会自动更新。
+- 「会话概览」是最小的 Rust 插件示例。参见[插件开发指南](../plugins/README.md)和[外观包说明](../extensions/README.md)。
+
+### 日志检测
+
+安装并授权后，从状态栏打开「日志检测」，选择本机或已连接的 Linux 设备，点击「立即检查」。默认手动，可选近 1 小时和近 24 小时。时间使用电脑所在时区。
+
+- 对每台需要关注的设备勾选「每 5 分钟检查」。启动或重新连接后自动恢复已启用的检查，默认查看近 1 小时。远端读取使用单独的 SSH 连接，沿用当前会话的登录方式，不提权。关闭标签后停止安排该设备的新检查。在后台、休眠或网络不稳定时检查可能延迟。退出程序后停止。
+- 同一 IP 在 5 分钟内登录失败至少 10 次，或失败至少 5 次后出现成功登录，即生成提醒。成功与失败可能来自不同账户。按日志统计 Web 状态码，同一 IP 在 5 分钟内出现至少 30 个 4xx 或 5xx 响应时提醒。以上是内置启发式阈值，代理、共享出口和网站故障均可能产生误报。参见 [MITRE 登录失败关联策略](https://attack.mitre.org/detectionstrategies/DET0463/)。
+- 首次提醒显示在状态栏与托盘，15 分钟内合并同目标、来源、地址和类型的重复信号。升级为失败后成功登录会单独提醒。最近提醒包含设备名、来源 IP、时间和摘要，明文保存在本机 WebView 数据中，最多 50 条，7 天后在运行时清理，支持手动清空。不会把日志提交到外部检测服务。
+- Windows 采样 OpenSSH/Operational、Security 的 4624 与 4625 网络及远程交互登录，以及 Defender 1116 检测事件，每类最多 2000 条。IIS 默认日志目录最多 4 个站点，每站读取最新一个 W3C 文件末尾 1500 行。无权限或未启用的项目无法判断。历史检测事件不代表威胁仍在运行。
+- Linux 读取 SSH 的 journal、/var/log/auth.log 或 /var/log/secure，最多各 2000 行，重叠时取解析记录较多的一组。Web 支持 /var/log/nginx/access.log、/var/log/apache2/access.log 和 /var/log/httpd/access_log 的标准访问日志，每文件最多 3000 行。远端只传回时间、来源地址、结果、日志来源和引擎版本等必要字段。
+- 日志轮转、采样上限、自定义路径、缺少审计、时间误差和日志被篡改都可能造成遗漏。未触发规则不能排除入侵。发现可疑登录时，保留原始与异机日志，核对账号、时间及来源。仍有入侵迹象时按应急流程隔离受影响设备并请安全人员调查。参见 [CISA 事件响应手册](https://www.cisa.gov/sites/default/files/publications/Cybersecurity_Incident_Vulnerability_Response_Playbooks_508C.pdf)。
+
+### 文件病毒扫描
+
+独立安装「病毒扫描」并授权后选择已连接的 Linux 设备，点击「检查引擎」。引擎不可用时只提供手动安装引导。参阅 [安装说明](https://docs.clamav.net/manual/Installing/Packages.html) 和 [病毒库维护](https://docs.clamav.net/manual/Usage/SignatureManagement.html)。安装和更新由用户执行，再点「检查引擎」。
+
+引擎可用时，填写远端具体绝对路径并确认，使用设备上的 clamscan 与 timeout 执行最多 180 秒的按需扫描。不会下载文件、自动删除或隔离。结果受引擎版本、病毒库、权限、文件格式与大小限制。面板最多展示 30 个命中项。Windows 本机的 Defender 历史事件与服务状态由「日志检测」提供。参阅 [ClamAV 扫描说明](https://docs.clamav.net/manual/Usage/Scanning.html)。
+
+## 外观和社区扩展
+
+「设置 → 外观」包含六套预设和终端独立配色，支持字体、字号、光标、行距、粗体和闪烁。新开的 PowerShell 可使用短路径或带时钟提示符，不改系统配置文件。SSH 和 WSL 使用原有的 Shell 提示符。
+
+可导入或导出配色，并在「设置 → 插件」使用本地时钟、UTC 时钟与会话时长。参见 [扩展格式与贡献说明](../extensions/README.md)。主题与组件使用声明式 JSON，可从本地文件或插件目录添加。
+
+## 智能体接入
+
+在「设置 → MCP 接入」中开启本机服务，复制 stdio 或 HTTP 配置到自己的客户端。在首页设备行点击盾牌，单独设置访问上限、审批方式、允许的命令和文件根目录。未开放的设备不会出现在智能体列表中。人工终端与智能体工具分开，常用命令不会加入 MCP 允许清单。即使选择完全访问，设备权限、路径和命令模板仍然生效。
+
+复制的配置含有访问令牌。不要提交令牌、SSH 配置、私钥、设备数据库、日志或带有真实设备信息的截图。常用命令以明文保存在本机，请勿在其中放置密码。原 SSH AS 版本的用户沿用本地 SSH-AS 数据目录与环境变量。
+
+## 本地构建
+
+在 Windows x64 上准备 Rust 稳定版、相应的 Windows 编译工具链和 Node.js。首次构建先安装前端依赖，构建脚本会从 icons/terntty.png 生成应用图标。
+
+```powershell
+npm ci
+npm run build
+node --test tests/extensions.test.mjs
+node tests/ui.mjs
+npm run plugins:test
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --release --locked
+```
+
+运行 target/release/terntty.exe。将 extensions 复制到程序旁可启用离线目录。编译主程序不需要编译插件。开发时可用 npm run dev。调试构建使用独立的数据目录及本机 MCP 端口。界面测试使用已安装的 Edge 和模拟事件。默认测试不访问远端，标记为 ignored 的集成测试需要另行指定授权测试环境。
+
+## 发行包构建
+
+在各平台执行 npm ci、npm run build 和 cargo build --release --locked，再运行对应脚本。Linux 构建需要 libwebkit2gtk-4.1-dev、libayatana-appindicator3-dev、libdbus-1-dev。Windows 需要 PowerShell 7 和 NSIS 3。macOS 需要 Xcode 命令行工具。
+
+- Windows 使用 `./packaging/windows.ps1` 生成安装器、绿色版、插件 SDK 和源码包。
+- Linux 使用 `bash packaging/linux.sh` 生成 DEB。
+- macOS 使用 `bash packaging/macos.sh` 生成当前架构 DMG。缺少开发证书默认使用临时签名，公开发布前需配置 APPLE_SIGN_IDENTITY 和 APPLE_NOTARY_PROFILE 并完成公证。Windows 安装器也需要发布者另行签名。
+- .github/workflows/release.yml 可手工触发多平台构建，默认只产出构建附件。勾选 draft 后，仅 main 分支的全部安装包及校验通过才会生成草稿，核对后手动发布。不要把本地配置和签名私钥放进仓库。
+
+## 项目结构
+
+- src/plugins.rs 管理功能插件的签名、安装、权限、来源与 Wasm 运行时。
+- src/providers.rs 提供受限的只读数据采集和手动扫描接口。
+- plugins/ 是独立的 Rust 工作区，包含 SDK、日志检测、病毒扫描、会话概览示例和签名工具。
+- src/terminal.rs 与 src/ssh.rs 管理 ConPTY 及系统 OpenSSH。
+- src/workspace.rs 管理会话关联的指标和端口转发。
+- src/sftp.rs 处理目录、预览和文件传输。
+- src/mcp.rs 与 src/policy.rs 处理智能体请求和审批。
+- src/store.rs 管理 SQLite 数据和本机凭据。
+- ui/ 包含原生 JavaScript 界面、终端和样式。

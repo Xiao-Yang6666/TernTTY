@@ -1,0 +1,45 @@
+<div align="center">
+  <img src="icons/terntty.png" width="100" alt="TernTTY">
+  <h1>TernTTY</h1>
+  <p><strong>SSH for you. Per-device permissions for your AI agents.</strong></p>
+  <p>
+    <a href="https://github.com/Xiao-Yang6666/TernTTY/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Xiao-Yang6666/TernTTY?style=flat-square&color=37b898&label=download"></a>
+    <a href="https://github.com/Xiao-Yang6666/TernTTY/actions/workflows/release.yml"><img alt="Desktop build" src="https://img.shields.io/github/actions/workflow/status/Xiao-Yang6666/TernTTY/release.yml?style=flat-square&label=desktop"></a>
+    <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/license-Apache--2.0-7e8cda?style=flat-square"></a>
+    <img alt="Rust and Tauri" src="https://img.shields.io/badge/Rust-Tauri_2-303743?style=flat-square&logo=rust">
+  </p>
+  <p><a href="README.md">简体中文</a> · English</p>
+  <p><a href="https://github.com/Xiao-Yang6666/TernTTY/releases/latest">Download</a> · <a href="docs/guide.md">User guide (中文)</a> · <a href="plugins/README.md">Plugin SDK</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
+</div>
+
+TernTTY is a Rust desktop terminal for SSH, SFTP and local shells. Browse remote files, forward a local port and check Linux host metrics without leaving a session. A local Model Context Protocol (MCP) server gives agents access to selected hosts under independent rules.
+
+![SSH workspace with Linux metrics and a remote file browser](docs/images/workspace.png)
+
+The current UI is in Simplified Chinese. Screenshots show the bundled frontend with synthetic hosts and sample output.
+
+## Install
+
+Choose a [release](https://github.com/Xiao-Yang6666/TernTTY/releases/latest) and compare its SHA-256 digest with `SHA256SUMS.txt`.
+
+- **Windows x64** — installer or portable ZIP. Requires OpenSSH and WebView2. The portable build stores data next to the executable.
+- **macOS** — choose the Apple silicon or Intel disk image. These builds use ad hoc signing and are not notarized.
+- **Linux x64** — Debian package for Ubuntu 22.04 desktops with Secret Service and polkit.
+
+Choose **新建 SSH** to add your first connection. Clicking a connected device returns to its session. Use the plus button for another session or `Ctrl + Shift + D` to split the pane.
+
+## Approve an agent request
+
+Open the shield next to a device. Choose **只读** for read-only access and **逐次确认** to review every request. Enable **设置 → MCP 接入**, then copy the stdio or HTTP configuration into a trusted client. Keep its token private. Ask for `df -h` to try a read-only request.
+
+![Review an MCP request alongside the terminal](docs/images/approval.png)
+
+Devices are hidden from agents by default. Access levels control queries, file writes and service operations. Approval modes control when to ask. File overwrites and service changes always require approval. These rules apply only to requests made through TernTTY's MCP server.
+
+## Backups and plugins
+
+Encrypted backups support local storage, WebDAV, OneDrive, Google Drive, GitHub and Gitee. Cloud drives require desktop OAuth configuration. Use private repositories. Restore merges additions and asks about conflicts. SSH passwords, private key contents, MCP tokens and plugin binaries stay out of the archive. Reinstall and authorize plugins separately.
+
+## Develop
+
+Install stable Rust, Node.js 22 and [platform dependencies](docs/guide.md#发行包构建), then run `npm ci` and `npm run dev`. See [contributing](CONTRIBUTING.md), [plugin examples](plugins/overview), [security](SECURITY.md) and [Apache-2.0](LICENSE).

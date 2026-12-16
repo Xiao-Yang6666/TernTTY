@@ -1,0 +1,29 @@
+{
+  "api": 1,
+  "entries": [
+    {
+      "file": "logs.tern",
+      "sha256": "50e120e29e0a08e53f4c84d15453bcadd603802678046fcef57a02bfbb2093a0"
+    },
+    {
+      "file": "clam.tern",
+      "sha256": "6e1164ea75b40b2b8449815eceb056fbd350aad257048fef66c796f87bea4817"
+    },
+    {
+      "file": "overview.tern",
+      "sha256": "079d450127ee0f6d544b1ef4baab7cdf0c7ddb3a016ce476f56d187622fb627b"
+    },
+    {
+      "file": "sakura.json",
+      "sha256": "be3cb0b5a470763cb9ffd21edf290a0d0a233fef57eef87746964aee8d1cf150"
+    },
+    {
+      "file": "utc.json",
+      "sha256": "abef0777ccbedcf03f49bc15503571d0a7715120bc75fd20fd5a9e8aef9110a8"
+    },
+    {
+      "file": "uptime.json",
+      "sha256": "a28b1511baa578b02ceba62a58b967b69e3b6b3f728c3e4dbe181e1f7b3cc92a"
+    }
+  ]
+}

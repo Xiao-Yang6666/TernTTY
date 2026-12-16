@@ -1,0 +1,11 @@
+{
+  "api": 1,
+  "kind": "tool",
+  "id": "tern.logs",
+  "name": "日志检测",
+  "version": "1.0.0",
+  "author": "TernTTY",
+  "description": "汇总 SSH、Windows 登录与 Web 异常，支持定时提醒。",
+  "capability": "events.read",
+  "action": "立即检查"
+}

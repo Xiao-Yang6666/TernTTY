@@ -1,0 +1,137 @@
+use crate::{ssh, store::Device, workspace::Workspace};
+use anyhow::{Result, ensure};
+use std::{
+    fs::File,
+    io::{Read, Write},
+    os::unix::{
+        io::{AsRawFd, FromRawFd},
+        process::CommandExt,
+    },
+    process::Command,
+    sync::mpsc,
+    thread,
+};
+use tauri::ipc::{Channel, Response};
+
+pub struct Session {
+    pub workspace: Workspace,
+    master: File,
+    input: mpsc::Sender<Vec<u8>>,
+    pid: i32,
+}
+fn size(cols: u16, rows: u16) -> libc::winsize {
+    libc::winsize {
+        ws_col: cols.max(1),
+        ws_row: rows.max(1),
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    }
+}
+impl Session {
+    pub fn write(&self, data: Vec<u8>) -> Result<()> {
+        self.input.send(data)?;
+        Ok(())
+    }
+    pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
+        if unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &size(cols, rows)) } < 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(())
+    }
+}
+impl Drop for Session {
+    fn drop(&mut self) {
+        unsafe {
+            libc::kill(-self.pid, libc::SIGHUP);
+        }
+    }
+}
+pub fn start(
+    device: Option<(Device, String)>,
+    wsl: bool,
+    _prompt: &str,
+    cols: u16,
+    rows: u16,
+    output: Channel<Response>,
+    done: impl FnOnce() + Send + 'static,
+) -> Result<Session> {
+    ensure!(!wsl, "WSL 仅适用于 Windows");
+    let mut cmd = if let Some((dev, secret)) = &device {
+        let mut c = ssh::command(dev, secret, true)?;
+        c.arg(&dev.host);
+        c
+    } else {
+        let mut c = Command::new(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()));
+        c.arg("-l");
+        if let Some(home) = dirs::home_dir() {
+            c.current_dir(home);
+        }
+        c
+    };
+    let (mut m, mut s) = (-1, -1);
+    let (master, slave) = unsafe {
+        if libc::openpty(
+            &mut m,
+            &mut s,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size(cols, rows),
+        ) < 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let pair = (File::from_raw_fd(m), File::from_raw_fd(s));
+        for fd in [m, s] {
+            if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+        }
+        pair
+    };
+    let mut reader = master.try_clone()?;
+    let mut writer = master.try_clone()?;
+    cmd.env("TERM", "xterm-256color")
+        .env("COLORTERM", "truecolor")
+        .stdin(slave.try_clone()?)
+        .stdout(slave.try_clone()?)
+        .stderr(slave);
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn()?;
+    let pid = child.id() as i32;
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    thread::spawn(move || {
+        while let Ok(data) = rx.recv() {
+            if writer.write_all(&data).is_err() {
+                break;
+            }
+        }
+    });
+    thread::spawn(move || {
+        let mut buf = [0; 16384];
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 || output.send(Response::new(buf[..n].to_vec())).is_err() {
+                break;
+            }
+        }
+    });
+    thread::spawn(move || {
+        let _ = child.wait();
+        done()
+    });
+    let mut workspace = Workspace::default();
+    workspace.target = device;
+    Ok(Session {
+        workspace,
+        master,
+        input: tx,
+        pid,
+    })
+}

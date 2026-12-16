@@ -1,0 +1,22 @@
+## TernTTY v0.6.0 · 首个公开版本
+
+**一个工作区管理 SSH、SFTP 与隧道，每台设备独立决定智能体能做什么。**
+
+- 设备分组、收藏、最近连接、复用标签、终端分屏和命令补全。
+- SSH 登录后加载 SFTP 文件浏览器与 Linux 主机指标，支持快速添加本地隧道。
+- 本机 MCP 服务支持 stdio 与 HTTP，按设备授权、逐次审批并记录操作。
+- 六套内置主题，支持社区配色、状态栏组件和签名的 Rust/Wasm 插件。
+- 加密备份、定时任务和冲突合并。设备密码、私钥内容和 MCP 令牌不随备份迁移。
+
+### Downloads
+
+| Platform | File |
+| --- | --- |
+| Windows x64 | `Windows-x64-Setup.exe` installer or `Windows-x64-Portable.zip` |
+| macOS Apple silicon / Intel | `macOS-arm64.dmg` / `macOS-x86_64.dmg` |
+| Ubuntu 22.04 desktop | `Linux-amd64.deb` |
+| Developers | `plugin-sdk.zip` and `source.zip` |
+
+请核对 `SHA256SUMS.txt`。Windows 未使用发行者证书签名，macOS 为临时签名且未公证。界面当前为简体中文。OneDrive 和 Google Drive 需要配置桌面 OAuth 客户端。跨平台打包通过不代表已在每个平台完成交互测试。
+
+[使用指南](https://github.com/Xiao-Yang6666/TernTTY/blob/v0.6.0/docs/guide.md) · [English](https://github.com/Xiao-Yang6666/TernTTY/blob/v0.6.0/README.en.md) · [插件 SDK](https://github.com/Xiao-Yang6666/TernTTY/tree/v0.6.0/plugins)

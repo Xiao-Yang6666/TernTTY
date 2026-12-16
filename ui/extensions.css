@@ -1,0 +1,151 @@
+#extensions {
+  container-type: inline-size;
+}
+#extensions .line {
+  gap: 9px;
+}
+#extensions .btn {
+  height: 32px;
+  font-size: 12px;
+}
+#extensions #plugin-filter {
+  height: 34px;
+  flex: 1;
+  font-size: 13px;
+}
+#extensions p {
+  font-size: 12px;
+  color: var(--muted);
+}
+.plugin-tabs {
+  display: inline-flex;
+  padding: 3px;
+  background: var(--faint);
+  border-radius: 9px;
+  margin: 15px 0;
+  gap: 2px;
+}
+.plugin-tabs button {
+  padding: 6px 16px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.plugin-tabs button[aria-pressed='true'] {
+  color: var(--text);
+  background: var(--panel);
+  box-shadow: 0 1px 3px #0001;
+}
+.plugin-row,
+.plugin-title,
+.plugin-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.plugin-row {
+  padding: 15px 0;
+  border-top: 1px solid var(--faint);
+}
+.plugin-icon {
+  width: 38px;
+  height: 38px;
+  background: var(--soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 11px;
+}
+.plugin-copy {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.plugin-copy strong {
+  font-weight: 550;
+}
+.plugin-copy small,
+.plugin-title small {
+  display: block;
+  margin-top: 3px;
+}
+.plugin-state {
+  margin-left: 9px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.plugin-state.live {
+  color: var(--accent);
+}
+.plugin-actions {
+  gap: 8px;
+}
+#extensions .install-button {
+  background: var(--soft);
+  color: var(--accent);
+  border: 0;
+  min-width: 64px;
+}
+#extensions .install-button:hover {
+  background: var(--accent);
+  color: var(--ink);
+}
+.plugin-swatch {
+  display: flex;
+  gap: 5px;
+  margin-top: 6px;
+}
+.plugin-swatch i {
+  width: 18px;
+  height: 6px;
+  border-radius: 2px;
+}
+.permission-box,
+.plugin-help {
+  padding: 18px;
+  border-radius: 12px;
+  background: var(--faint);
+  font-size: 13px;
+}
+.permission-box p {
+  margin: 6px 0;
+}
+.plugin-details code {
+  display: block;
+  overflow-wrap: anywhere;
+  user-select: text;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.plugin-details summary {
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.plugin-scope {
+  max-height: 180px;
+  overflow: auto;
+  margin: 6px 0;
+}
+.plugin-scope label {
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+.plugin-scope input {
+  flex: none;
+}
+#extensions .plugin-help p {
+  color: var(--subtle);
+  font-size: 13px;
+}
+@container (max-width:540px) {
+  .plugin-row {
+    flex-wrap: wrap;
+  }
+  .plugin-copy {
+    min-width: calc(100% - 60px);
+  }
+  .plugin-actions {
+    margin-left: 50px;
+  }
+}

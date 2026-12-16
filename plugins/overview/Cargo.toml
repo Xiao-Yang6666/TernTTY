@@ -1,0 +1,12 @@
+[package]
+name = "tern-overview"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/Xiao-Yang6666/TernTTY"
+version = "1.0.0"
+
+[lib]
+crate-type = ["cdylib","rlib"]
+[dependencies]
+tern-sdk.workspace = true
+serde_json.workspace = true

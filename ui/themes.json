@@ -1,0 +1,230 @@
+[
+  {
+    "api": 1,
+    "kind": "theme",
+    "id": "tern.lagoon",
+    "name": "薄荷湾",
+    "mode": "dark",
+    "ui": {
+      "bg": "#101319",
+      "panel": "#151920",
+      "text": "#e1e6ed",
+      "muted": "#97a4b5",
+      "accent": "#65dfbe"
+    },
+    "terminal": {
+      "background": "#101319",
+      "foreground": "#d6dde7",
+      "cursor": "#6ae1bd",
+      "selectionBackground": "#34586c",
+      "ansi": [
+        "#344051",
+        "#ff8989",
+        "#7cdbad",
+        "#ecce8b",
+        "#87b6ff",
+        "#c9a4ff",
+        "#66d5e4",
+        "#e4ebf1",
+        "#8793a6",
+        "#ff9d99",
+        "#9bedbc",
+        "#ffde91",
+        "#a3c9ff",
+        "#dbb8ff",
+        "#82e4ef",
+        "#ffffff"
+      ]
+    }
+  },
+  {
+    "api": 1,
+    "kind": "theme",
+    "id": "tern.nebula",
+    "name": "星云",
+    "mode": "dark",
+    "ui": {
+      "bg": "#181625",
+      "panel": "#211e32",
+      "text": "#ece7ff",
+      "muted": "#b3a9cf",
+      "accent": "#bd9aff"
+    },
+    "terminal": {
+      "background": "#161427",
+      "foreground": "#eae4ff",
+      "cursor": "#f4a7ce",
+      "selectionBackground": "#463962",
+      "ansi": [
+        "#46405e",
+        "#ff899d",
+        "#8ce2c5",
+        "#f5d38f",
+        "#90b6ff",
+        "#d1adff",
+        "#8adceb",
+        "#e3daf5",
+        "#9489b5",
+        "#ffa6bd",
+        "#a9f6d1",
+        "#ffe2ad",
+        "#b3cbff",
+        "#e6c3ff",
+        "#a8f4ff",
+        "#ffffff"
+      ]
+    }
+  },
+  {
+    "api": 1,
+    "kind": "theme",
+    "id": "tern.dune",
+    "name": "琥珀沙丘",
+    "mode": "dark",
+    "ui": {
+      "bg": "#1d1916",
+      "panel": "#28211c",
+      "text": "#f4e8dc",
+      "muted": "#bcaea0",
+      "accent": "#f4b973"
+    },
+    "terminal": {
+      "background": "#1b1715",
+      "foreground": "#eee3d7",
+      "cursor": "#f8c686",
+      "selectionBackground": "#624630",
+      "ansi": [
+        "#54463c",
+        "#ff8879",
+        "#b4d786",
+        "#f5bd6c",
+        "#8bbfe8",
+        "#eea9cb",
+        "#7cd6c6",
+        "#f0ddc8",
+        "#ac9580",
+        "#ffa99c",
+        "#d8eca9",
+        "#ffd592",
+        "#b7deff",
+        "#f7c3da",
+        "#99e6d8",
+        "#fffaf3"
+      ]
+    }
+  },
+  {
+    "api": 1,
+    "kind": "theme",
+    "id": "tern.abyss",
+    "name": "极夜蓝",
+    "mode": "dark",
+    "ui": {
+      "bg": "#0a1120",
+      "panel": "#101c31",
+      "text": "#dcecff",
+      "muted": "#94aacc",
+      "accent": "#78b9ff"
+    },
+    "terminal": {
+      "background": "#080f1e",
+      "foreground": "#d8e9fc",
+      "cursor": "#8adaff",
+      "selectionBackground": "#244770",
+      "ansi": [
+        "#2b4164",
+        "#ff7b91",
+        "#78dec1",
+        "#e7c977",
+        "#7fb8ff",
+        "#bcaaff",
+        "#65d4ff",
+        "#d9ecff",
+        "#809bc2",
+        "#ff9fb3",
+        "#92f1d1",
+        "#fce6a7",
+        "#a1ccff",
+        "#d4bcff",
+        "#9aebff",
+        "#ffffff"
+      ]
+    }
+  },
+  {
+    "api": 1,
+    "kind": "theme",
+    "id": "tern.paper",
+    "name": "晴昼",
+    "mode": "light",
+    "ui": {
+      "bg": "#f5f8fc",
+      "panel": "#ffffff",
+      "text": "#202c41",
+      "muted": "#53647d",
+      "accent": "#1859b0"
+    },
+    "terminal": {
+      "background": "#f8fafe",
+      "foreground": "#1f2d45",
+      "cursor": "#2256ae",
+      "selectionBackground": "#c9ddfc",
+      "ansi": [
+        "#172335",
+        "#b52c46",
+        "#13714f",
+        "#945600",
+        "#1e59ae",
+        "#8d439e",
+        "#006e81",
+        "#516178",
+        "#64738c",
+        "#c13250",
+        "#06744a",
+        "#874e04",
+        "#1655ce",
+        "#6b47af",
+        "#00657c",
+        "#283850"
+      ]
+    }
+  },
+  {
+    "api": 1,
+    "kind": "theme",
+    "id": "tern.bamboo",
+    "name": "竹青",
+    "mode": "light",
+    "ui": {
+      "bg": "#f4f6ee",
+      "panel": "#fffff9",
+      "text": "#293b33",
+      "muted": "#546555",
+      "accent": "#12654f"
+    },
+    "terminal": {
+      "background": "#fafbf3",
+      "foreground": "#243b32",
+      "cursor": "#187355",
+      "selectionBackground": "#c6e7cd",
+      "ansi": [
+        "#263b33",
+        "#ad3c3d",
+        "#186544",
+        "#8c5614",
+        "#23588c",
+        "#934f83",
+        "#04686c",
+        "#556456",
+        "#607365",
+        "#c63840",
+        "#167654",
+        "#946000",
+        "#295fb2",
+        "#70468a",
+        "#006067",
+        "#314e3f"
+      ]
+    }
+  }
+]

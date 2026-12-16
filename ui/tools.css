@@ -1,0 +1,143 @@
+#drawer:has(#tool-panel) {
+  width: clamp(350px, 31vw, 480px);
+}
+#tool-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+#tool-panel .line {
+  gap: 8px;
+}
+#tool-host,
+#scan-path {
+  flex: 1;
+  min-width: 0;
+}
+#tool-hours {
+  width: 110px;
+}
+#tool-panel select,
+#tool-panel input:not([type='checkbox']) {
+  height: 34px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+#tool-panel .tool-controls {
+  margin: 12px 0 8px;
+}
+#tool-panel input[type='checkbox'] {
+  accent-color: var(--accent);
+}
+#tool-panel .btn {
+  height: 31px;
+  font-size: 12px;
+}
+#tool-panel section {
+  margin: 17px 0 0;
+  border-top: 1px solid var(--stroke);
+  padding: 15px 0 2px;
+}
+#tool-panel small {
+  display: block;
+  line-height: 1.65;
+  font-size: 12px;
+  margin-top: 4px;
+  color: var(--muted);
+}
+#tool-panel p {
+  font-size: 12px;
+  margin: 8px 0;
+  color: var(--subtle);
+}
+#tool-panel .tool-warn {
+  color: var(--warm);
+}
+#tool-panel .tool-head {
+  margin: 16px 0 0;
+}
+#tool-panel summary,
+#tool-read,
+#tool-clear {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 12px;
+}
+#tool-panel details,
+#tool-clear {
+  margin: 10px 0;
+}
+#tool-panel pre {
+  background: var(--bg);
+  padding: 10px;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.tool-source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 0;
+  font-size: 12px;
+  border-bottom: 1px solid var(--faint);
+}
+.tool-source span:last-child {
+  color: var(--subtle);
+  flex: none;
+}
+.tool-event {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--warmbg);
+  font-size: 12px;
+  user-select: text;
+}
+.tool-event strong {
+  color: var(--warm);
+  font-size: 13px;
+}
+.tool-event.urgent {
+  background: var(--dangerbg);
+}
+.tool-event.urgent strong,
+#status #tool-status[data-alert='true'] {
+  color: var(--red);
+}
+#tool-status {
+  white-space: nowrap;
+}
+@media (max-width: 1080px) {
+  #status {
+    gap: 10px;
+    white-space: nowrap;
+  }
+  #status #widgets {
+    max-width: 140px;
+    overflow: hidden;
+  }
+}
+#tool-panel .plugin-text {
+  white-space: pre-wrap;
+  user-select: text;
+}
+#tool-panel .tool-source {
+  user-select: text;
+}
+#tool-panel .tool-source span:last-child {
+  flex: initial;
+  text-align: right;
+  max-width: 64%;
+}
+#tool-status {
+  max-width: 160px;
+  overflow: hidden;
+}
+#tool-panel .tool-event {
+  user-select: text;
+}

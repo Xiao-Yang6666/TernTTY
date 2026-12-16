@@ -1,0 +1,32 @@
+{
+  "productName": "TernTTY",
+  "version": "0.6.0",
+  "identifier": "app.ssh-as.desktop",
+  "build": {
+    "frontendDist": "dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "TernTTY",
+        "dragDropEnabled": false,
+        "width": 1340,
+        "height": 850,
+        "minWidth": 920,
+        "minHeight": 600,
+        "theme": "Dark",
+        "backgroundColor": "#101219"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  }
+}

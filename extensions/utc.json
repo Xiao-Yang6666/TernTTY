@@ -1,0 +1,7 @@
+{
+  "api": 1,
+  "kind": "widget",
+  "id": "community.utc",
+  "name": "世界时钟 · UTC",
+  "widget": "utc-clock"
+}

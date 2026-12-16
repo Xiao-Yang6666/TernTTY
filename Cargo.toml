@@ -1,0 +1,63 @@
+[workspace]
+members = ["crates/backup"]
+exclude = ["plugins"]
+resolver = "3"
+
+[package]
+name = "terntty"
+version = "0.6.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/Xiao-Yang6666/TernTTY"
+description = "Desktop SSH, SFTP and MCP client with per-device approvals"
+build = "build.rs"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tern-backup = { path="crates/backup" }
+webbrowser = "1"
+quick-xml="0.38"
+zeroize = "1"
+wasmi = { version = "2.0.6", default-features = false, features = ["stable", "std", "validate","portable-dispatch"] }
+ring = "0.17"
+semver = "1"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
+serde = {version="1",features=["derive"]}
+serde_json = "1"
+rusqlite = {version="0.32",features=["bundled"]}
+tokio = {version="1",features=["full"]}
+axum = "0.8"
+reqwest = {version="0.12",default-features=false, features=["json","blocking","rustls-tls"]}
+uuid = {version="1",features=["v4"]}
+base64 = "0.22"
+dirs = "7"
+anyhow = "1"
+tempfile = "3"
+[target.'cfg(unix)'.dependencies]
+libc="0.2"
+
+[target.'cfg(target_os="linux")'.dependencies]
+keyring={version="3.6",features=["sync-secret-service","crypto-rust"]}
+
+[target.'cfg(target_os="macos")'.dependencies]
+keyring={version="3.6",features=["apple-native"]}
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console","Win32_System_Threading","Win32_System_Pipes","Win32_Security","Win32_Storage_FileSystem","Win32_Security_Cryptography","Win32_System_Memory","Win32_System_IO","Win32_UI_WindowsAndMessaging"] }
+
+windows = { version = "0.62.2", features = ["Security_Credentials_UI","Win32_System_WinRT","Win32_Foundation"] }
+windows-future="0.3"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+tokio = { version="1", features=["test-util"] }
+
+[profile.dev]
+debug = 0

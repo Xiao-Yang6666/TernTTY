@@ -1,0 +1,165 @@
+:root {
+  --ink: #101319;
+  --red: #fa9298;
+  --warm: #edc77f;
+  --blue: #8bbaff;
+  --violet: #bdabf4;
+  --subtle: color-mix(in srgb, var(--text) 66%, var(--muted));
+  --lift: color-mix(in srgb, var(--panel), var(--text) 6%);
+  --faint: color-mix(in srgb, var(--bg), var(--text) 8%);
+  --stroke: color-mix(in srgb, var(--panel), var(--text) 15%);
+  --hover: color-mix(in srgb, var(--text) 6%, transparent);
+  --focus: color-mix(in srgb, var(--accent) 14%, transparent);
+  --toggle: color-mix(in srgb, var(--panel), var(--text) 28%);
+  --soft: color-mix(in srgb, var(--accent) 13%, var(--panel));
+  --dangerbg: color-mix(in srgb, var(--red) 13%, var(--panel));
+  --warmbg: color-mix(in srgb, var(--warm) 13%, var(--panel));
+}
+:root[data-mode='light'] {
+  --red: #b72c43;
+  --warm: #975400;
+  --blue: #285f9c;
+  --violet: #7546a1;
+}
+#widgets {
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+#appearance,
+#extensions {
+  padding-bottom: 24px;
+}
+#appearance > .line > button {
+  font-size: 12px;
+  height: 28px;
+  gap: 5px;
+}
+#appearance > .line > button:hover {
+  color: var(--accent);
+}
+.theme-grid,
+.type-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 11px;
+  margin: 12px 0;
+}
+.swatch {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+  border-radius: 11px;
+  border: 1px solid var(--stroke);
+  padding: 10px 13px;
+  font-size: 13px;
+}
+.swatch:hover,
+.swatch[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.swatch .theme-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  overflow: hidden;
+}
+.swatch[aria-pressed='false'] svg {
+  visibility: hidden;
+}
+.swatch div {
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+.swatch code {
+  margin-right: 4px;
+}
+.swatch i {
+  height: 10px;
+  width: 10px;
+  border-radius: 50%;
+}
+.terminal-heading {
+  margin: 24px 0 12px;
+}
+.sample {
+  border: 1px solid var(--stroke);
+  padding: 14px 18px;
+  border-radius: 10px;
+  overflow: auto;
+  white-space: normal;
+}
+.sample div {
+  white-space: pre;
+  width: max-content;
+}
+.sample b {
+  font-weight: inherit;
+}
+.sample i {
+  display: inline-block;
+  width: 0.6em;
+  height: 1.05em;
+  vertical-align: -0.15em;
+}
+.sample i.preview-bar {
+  width: 2px;
+}
+.sample i.preview-underline {
+  height: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sample i.pulse {
+    animation: blinkCursor 1.2s steps(2, jump-none) infinite;
+  }
+}
+@keyframes blinkCursor {
+  to {
+    opacity: 0;
+  }
+}
+.type-grid {
+  margin: 16px 0 12px;
+  gap: 12px 16px;
+}
+.type-grid select,
+.type-grid input {
+  padding: 7px 10px;
+  height: 36px;
+}
+.type-checks {
+  gap: 24px;
+  margin: 16px 0 6px;
+}
+.type-checks input {
+  accent-color: var(--accent);
+}
+#extensions p {
+  margin: 8px 0 14px;
+}
+#extensions > h3 {
+  margin: 26px 0 10px;
+}
+#extensions > small {
+  display: block;
+  margin-top: 24px;
+}
+@container (max-width:670px) {
+  .theme-grid,
+  .type-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .subtabs {
+    flex-wrap: wrap;
+    gap: 8px 14px;
+  }
+}
+@media (max-width: 1080px) {
+  #status #widgets {
+    font-size: 10px;
+  }
+}
