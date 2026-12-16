@@ -118,6 +118,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tern-docker"
+version = "1.0.0"
+dependencies = [
+ "serde_json",
+ "tern-sdk",
+]
+
+[[package]]
 name = "tern-logs"
 version = "1.0.0"
 dependencies = [

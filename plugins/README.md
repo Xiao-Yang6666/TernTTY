@@ -28,6 +28,7 @@ node plugins/pack.mjs pack plugins/overview/manifest.json plugins/target/wasm32-
 | capability | 输入字段 | 触发条件 |
 | --- | --- | --- |
 | `sessions.count` | `total` 与 `online`，窗口内终端和活动会话数量 | 手动 |
+| `docker.containers` | `containers` 仅含 id、name、image、state、status、ports、created。日志文本与操作按钮由宿主管理，Wasm 只生成统计摘要 | 已授权且已连接的 SSH 设备，打开或刷新容器面板 |
 | `events.read` | `local`、`hours`、`events`，Windows 或 Linux 的规范化事件文本 | 授权目标，手动或用户选择每 5 分钟运行 |
 | `files.clamav` | `op` 为 probe 或 scan，`code`、`out`，扫描另有 `err`、`at` | 已授权且已连接的 Linux SSH 设备。路径由用户输入并单独确认 |
 

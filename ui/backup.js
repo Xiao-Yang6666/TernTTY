@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { $, $$, app, icon, esc, field, toast, run, bytes, time, modal, dialog } from './common.js';
 import { reload } from './app.js';
@@ -27,7 +27,9 @@ const request = (op, data = {}) =>
 function lock(notify = true) {
   generation++;
   clearTimeout(timer);
-  if (ticket && notify) run(() => invoke('backup_lock'));
+  if ((ticket || unlocking) && notify) run(() => invoke('backup_lock'));
+  unlocking = false;
+  $('#backup')?.remove();
   ticket = null;
   if ($('#backup-review', modal)) {
     modal.close();
@@ -52,19 +54,27 @@ export function backupPage() {
       b.disabled = unlocking = true;
       b.textContent = '等待系统验证…';
       try {
-        const granted = await invoke('backup_unlock');
-        if (attempt !== generation || !active()) {
-          await invoke('backup_lock');
-          return;
-        }
+        const progress = new Channel();
+        progress.onmessage = (phase) => {
+          if (phase !== 'lock-screen' || attempt !== generation || !b.isConnected) return;
+          $('p', root).textContent =
+            '未配置 Windows Hello。请在 2 分钟内按 Win + L 锁屏，再使用 Windows 登录方式解锁。TernTTY 不接收系统密码。';
+          b.textContent = '取消验证';
+          b.disabled = false;
+          b.onclick = () => lock();
+        };
+        const granted = await invoke('backup_unlock', { progress });
+        if (attempt !== generation || !active()) return;
         ticket = granted;
         timer = setTimeout(() => lock(), ticket.ttl * 1000);
         backupPage();
       } catch (e) {
-        if (b.isConnected) $('[role=alert]', root).textContent = String(e);
+        if (attempt === generation && active()) {
+          backupPage();
+          $('.backup-lock [role=alert]').textContent = String(e);
+        }
       } finally {
-        b.disabled = unlocking = false;
-        b.textContent = '验证身份';
+        if (attempt === generation) unlocking = false;
       }
     };
     return;

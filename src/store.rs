@@ -240,7 +240,8 @@ impl Device {
         }
         for line in &self.allow {
             ensure!(
-                crate::policy::classify(line).is_ok(),
+                crate::policy::templates().contains(&line.as_str())
+                    || crate::policy::classify(line).is_ok(),
                 "自动批准仅支持已识别的命令模板"
             );
         }

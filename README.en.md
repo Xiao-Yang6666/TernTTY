@@ -26,7 +26,7 @@ Choose a [release](https://github.com/Xiao-Yang6666/TernTTY/releases/latest) and
 - **macOS** — choose the Apple silicon or Intel disk image. These builds use ad hoc signing and are not notarized.
 - **Linux x64** — Debian package for Ubuntu 22.04 desktops with Secret Service and polkit.
 
-Choose **新建 SSH** to add your first connection. Clicking a connected device returns to its session. Use the plus button for another session or `Ctrl + Shift + D` to split the pane.
+Choose **新建 SSH** to add your first connection. Clicking a connected device returns to its session. Select **文件** to load SFTP on demand. Use the plus button for recent connections and local shells or `Ctrl + Shift + D` to split the pane.
 
 ## Approve an agent request
 

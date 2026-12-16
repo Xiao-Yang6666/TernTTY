@@ -209,6 +209,8 @@ async fn limited(mut stream: impl AsyncRead + Unpin) -> Result<(String, bool)> {
 }
 pub async fn exec(dev: &Device, secret: &str, line: &str) -> Result<serde_json::Value> {
     crate::policy::classify(line)?;
+    let normalized = crate::policy::docker_query(line);
+    let line = normalized.as_ref().map_or(line, |(_, q)| q.as_str());
     let mut cmd = command(dev, secret, false)?;
     let (program, args) = line.split_once(' ').unwrap_or((line, ""));
     let path = match program {

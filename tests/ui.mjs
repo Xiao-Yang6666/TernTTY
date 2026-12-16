@@ -33,6 +33,15 @@ try {
         transformCallback: () => 1,
         invoke: async (cmd, args) => {
           if (cmd === 'startup') return args.enabled ?? false;
+          if (cmd === 'backup_lock') {
+            window.unlockDone?.({ session: 'stale', ttl: 300 });
+            return;
+          }
+          if (cmd === 'backup_unlock' && window.simulateLock) {
+            window.simulateLock = false;
+            args.progress.onmessage('lock-screen');
+            return new Promise((resolve) => (window.unlockDone = resolve));
+          }
           if (cmd === 'backup_unlock') return { session: 'synthetic', ttl: 300 };
           if (cmd === 'backup_action') {
             const r = args.request;
@@ -69,7 +78,7 @@ try {
                 ],
                 tools,
                 folders: [],
-                version: '0.6.0',
+                version: '0.6.1',
                 queue: [],
                 prefs: {},
               };
@@ -106,9 +115,14 @@ try {
     },
     {
       pack: readFileSync('extensions/sakura.json', 'utf8'),
-      files: ['logs.tern', 'clam.tern', 'overview.tern', 'sakura.json', 'utc.json'].map((n) =>
-        readFileSync('extensions/' + n, 'utf8'),
-      ),
+      files: [
+        'logs.tern',
+        'clam.tern',
+        'overview.tern',
+        'docker.tern',
+        'sakura.json',
+        'utc.json',
+      ].map((n) => readFileSync('extensions/' + n, 'utf8')),
     },
   );
   await page.goto(new URL('../dist/index.html', import.meta.url).href);
@@ -140,8 +154,17 @@ try {
     await click('#tool-read');
     assert.equal(await page.innerText('#tool-status'), '日志检测');
     await click('[data-act=plugins]');
+    await click('[data-page=discover]');
+    assert.equal(await page.locator('[data-install="tern.logs"]').count(), 0);
+    await click('[data-install="sample.overview"]');
+    await click('#modal [type=submit]');
+    await click('[data-more="sample.overview"]');
+    assert.equal(await page.locator('[data-permissions="sample.overview"]').count(), 0);
+    await snap('plugin-menu');
+    await page.keyboard.press('Escape');
+    await click('[data-more="tern.logs"]');
     await click('[data-use="tern.logs"]');
-    await page.locator('#tool-status').waitFor({ state: 'detached' });
+    await click('[data-more="tern.logs"]');
     await click('[data-remove="tern.logs"]');
     await click('#modal [type=submit]');
     await click('[data-page=discover]');
@@ -164,6 +187,7 @@ try {
     await click('[data-use="tern.clock"]');
     await page.locator('#widgets').waitFor();
     await snap('extensions');
+    await click('[data-more="community.sakura"]');
     await click('[data-remove="community.sakura"]');
     await click('#modal [type=submit]');
     await click('[data-act=sec-appearance]');
@@ -173,10 +197,16 @@ try {
       'tern.lagoon',
     );
     await click('[data-act=sec-general]');
+    assert.equal(await page.isChecked('[name=autoFiles]'), false);
     await click('#guide');
     await snap('guide');
     await click('#modal [value=restore]');
     await click('#modal [type=submit]');
+    assert.equal(await page.locator('#backup-form').count(), 0);
+    await page.evaluate(() => (window.simulateLock = true));
+    await click('#unlock');
+    assert.match(await page.innerText('.backup-lock'), /Win \+ L/);
+    await click('#unlock');
     assert.equal(await page.locator('#backup-form').count(), 0);
     await click('#unlock');
     await page.locator('#backup-form').waitFor();

@@ -22,7 +22,22 @@ pub const READ: &[&str] = &[
     "ps aux",
     "docker ps",
     "docker ps -a",
+    "docker ps --all",
+    "docker container ls",
+    "docker container ls -a",
+    "docker images",
+    "docker image ls",
+    "docker stats --no-stream",
+    "docker version",
+    "docker system df",
+    "docker network ls",
+    "docker volume ls",
 ];
+pub const LOGS: &str = "docker logs <container>";
+pub const STATS: &str = "docker stats --no-stream <container>";
+pub fn templates() -> Vec<&'static str> {
+    READ.iter().copied().chain([LOGS, STATS]).collect()
+}
 pub const MANAGE: &[&str] = &[
     "systemctl restart",
     "systemctl start",
@@ -164,8 +179,67 @@ pub fn check_path(path: &str) -> Result<()> {
     Ok(())
 }
 
+// Parse the whole command and rebuild it. No arbitrary CLI flags, shell syntax or follow mode.
+fn container_name(name: &str) -> bool {
+    name.len() <= 128
+        && name
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+}
+fn log_period(value: &str) -> bool {
+    let Some(num) = value.strip_suffix(['s', 'm', 'h']) else {
+        return false;
+    };
+    !num.is_empty() && num.len() <= 6 && num.bytes().all(|b| b.is_ascii_digit())
+}
+pub fn docker_query(line: &str) -> Option<(&'static str, String)> {
+    if line.len() > 512 {
+        return None;
+    }
+    if let Some(name) = line.strip_prefix("docker stats --no-stream ") {
+        return container_name(name).then(|| (STATS, line.to_owned()));
+    }
+    let args = line
+        .strip_prefix("docker logs ")
+        .or_else(|| line.strip_prefix("docker container logs "))?;
+    let mut tokens = args.split(' ');
+    let (mut tail, mut since, mut timestamps, mut container) = (None, None, false, None);
+    while let Some(word) = tokens.next() {
+        let (flag, value) = word
+            .split_once('=')
+            .map_or((word, None), |(k, v)| (k, Some(v)));
+        match flag {
+            "--tail" | "-n" if tail.is_none() => {
+                let n = value.or_else(|| tokens.next())?;
+                if !n.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                tail = Some(n.parse::<u16>().ok().filter(|v| (1..=1000).contains(v))?);
+            }
+            "--since" if since.is_none() => {
+                since = Some(value.or_else(|| tokens.next()).filter(|v| log_period(v))?)
+            }
+            "--timestamps" | "-t" if value.is_none() && !timestamps => timestamps = true,
+            _ if container.is_none() && container_name(word) => container = Some(word),
+            _ => return None,
+        }
+    }
+    let mut query = format!("docker logs --tail {}", tail.unwrap_or(200));
+    if timestamps {
+        query.push_str(" --timestamps")
+    }
+    if let Some(period) = since {
+        query.push_str(&format!(" --since {period}"))
+    }
+    Some((LOGS, format!("{query} {}", container?)))
+}
+
 pub fn classify(command: &str) -> Result<Risk> {
-    if READ.contains(&command) {
+    if READ.contains(&command) || docker_query(command).is_some() {
         return Ok(Risk::Query);
     }
     let Some((prefix, name)) = command.rsplit_once(' ') else {
@@ -219,6 +293,7 @@ pub fn decide(dev: &Device, action: &Action) -> Decision {
         if let Action::Exec { command } = action
             && !dev.allow.is_empty()
             && !dev.allow.contains(command)
+            && !docker_query(command).is_some_and(|(key, _)| dev.allow.iter().any(|v| v == key))
             && dev.mode != Mode::Full
         {
             return Ask("未在此设备的自动允许清单内".into());
@@ -300,6 +375,61 @@ mod tests {
             ),
             Decision::Ask(_)
         ));
+    }
+    #[test]
+    fn docker_queries_respect_device_rules() {
+        let mut dev = device();
+        dev.access = Access::Read;
+        let check = |d: &Device, c: &str| decide(d, &Action::Exec { command: c.into() });
+        for cmd in [
+            "docker logs api",
+            "docker logs -n 5 api-1",
+            "docker container logs --since=1h -t api_2",
+            "docker stats --no-stream db",
+            "docker images",
+            "docker container ls -a",
+        ] {
+            assert!(matches!(check(&dev, cmd), Decision::Allow(_)), "{cmd}");
+        }
+        assert_eq!(
+            docker_query("docker logs web --tail=70 --since 5m")
+                .unwrap()
+                .1,
+            "docker logs --tail 70 --since 5m web"
+        );
+        assert_eq!(
+            docker_query("docker logs app").unwrap().1,
+            "docker logs --tail 200 app"
+        );
+        for cmd in [
+            "docker logs",
+            "docker logs -f foo",
+            "docker logs --tail all app",
+            "docker logs --tail 1001 foo",
+            "docker logs --since 3h;id x",
+            "docker logs --help",
+            "docker logs foo | cat",
+            "docker logs foo\nid",
+            "docker logs foo bar",
+            "docker logs $(id)",
+            "docker logs --context other foo",
+            "docker stats",
+            "docker stop app",
+            "docker exec app id",
+            "docker inspect api",
+            "docker logs -n 1 -n 2 web",
+        ] {
+            assert!(matches!(check(&dev, cmd), Decision::Deny(_)), "{cmd}");
+        }
+        dev.mode = Mode::Auto;
+        dev.allow = vec!["pwd".into()];
+        assert!(matches!(check(&dev, "docker logs api"), Decision::Ask(_)));
+        dev.allow.push(LOGS.into());
+        assert!(matches!(check(&dev, "docker logs api"), Decision::Allow(_)));
+        dev.mode = Mode::Ask;
+        assert!(matches!(check(&dev, "docker logs api"), Decision::Ask(_)));
+        dev.access = Access::Off;
+        assert!(matches!(check(&dev, "docker logs api"), Decision::Deny(_)));
     }
     #[test]
     fn file_boundaries() {

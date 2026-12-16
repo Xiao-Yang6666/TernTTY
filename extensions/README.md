@@ -14,6 +14,7 @@
 | --- | --- |
 | logs.tern | SSH、Windows、Web 日志分析及提醒 |
 | clam.tern | Linux ClamAV 可用性检查、手动扫描结果分析 |
+| docker.tern | Docker 容器状态、日志搜索和手动确认启停 |
 | overview.tern | 以会话计数为输入的 SDK 示例 |
 
 在「设置 → 插件 → 发现」中按需选择，或用「从文件安装」打开单个包。只复制文件不会启用插件。安装后包保存在本机数据库中。停用或卸载请使用「已安装」页面。功能插件由签名的 WebAssembly 模块实现，外观包沿用纯数据格式。

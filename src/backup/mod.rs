@@ -32,10 +32,18 @@ struct Ticket {
     public: Option<(String, Target, String, Vec<u8>)>,
 }
 #[derive(Default)]
-pub struct Vault(Mutex<Option<Ticket>>);
+pub struct Vault(Mutex<Option<Ticket>>, std::sync::atomic::AtomicU64);
 impl Vault {
     pub fn clear(&self) {
-        self.0.lock().unwrap().take();
+        self.begin();
+    }
+    fn begin(&self) -> u64 {
+        let mut ticket = self.0.lock().unwrap();
+        ticket.take();
+        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+    }
+    fn pending(&self, epoch: u64) -> bool {
+        self.1.load(std::sync::atomic::Ordering::SeqCst) == epoch
     }
     fn with<T>(&self, id: &str, action: impl FnOnce(&mut Ticket) -> Result<T>) -> Result<T> {
         let mut data = self.0.lock().unwrap();
@@ -47,14 +55,30 @@ impl Vault {
     }
 }
 #[tauri::command]
-pub async fn backup_unlock(window: WebviewWindow, vault: State<'_, Vault>) -> IpcResult<Value> {
-    vault.clear();
-    identity::verify(&window).await.map_err(|e| e.to_string())?;
+pub async fn backup_unlock(
+    window: WebviewWindow,
+    vault: State<'_, Vault>,
+    progress: tauri::ipc::Channel<String>,
+) -> IpcResult<Value> {
+    let epoch = vault.begin();
+    #[cfg(windows)]
+    identity::verify(&window, progress, || vault.pending(epoch))
+        .await
+        .map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        drop(progress);
+        identity::verify(&window).await.map_err(|e| e.to_string())?;
+    }
     if !window.is_visible().unwrap_or(false) {
         return Err("窗口已隐藏".into());
     }
     let id = uid();
-    *vault.0.lock().unwrap() = Some(Ticket {
+    let mut ticket = vault.0.lock().unwrap();
+    if !vault.pending(epoch) {
+        return Err("验证已取消".into());
+    }
+    *ticket = Some(Ticket {
         id: id.clone(),
         start: Instant::now(),
         cloud: None,
@@ -391,6 +415,11 @@ mod tests {
     #[test]
     fn gate() {
         let v = Vault::default();
+        let first = v.begin();
+        let second = v.begin();
+        assert!(!v.pending(first) && v.pending(second));
+        v.clear();
+        assert!(!v.pending(second));
         let check = || v.with("k", |_| Ok(()));
         assert!(check().is_err());
         *v.0.lock().unwrap() = Some(Ticket {

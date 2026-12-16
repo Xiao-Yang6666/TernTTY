@@ -115,18 +115,16 @@ export function syncWorkspace() {
   }
   el.innerHTML = `<span class="where"><i class="dot ${p.ready ? 'live' : ''}"></i>${esc(p.ready ? address(remote) : p.state === 'offline' ? '已断开' : '正在连接 · ' + remote.name)}</span>
     <div id="readings"></div><div class="line push session-tools">${tools}<i class="separator"></i>
+    ${valid && app.tools?.some((t) => t.enabled && t.capability === 'docker.containers' && t.scopes.includes(remote.id)) ? btn('docker', 'Server', 'Docker 容器', 'Docker') : ''}
     ${btn('files', 'FolderOpen', 'SFTP 文件', '文件')}
     ${btn('tunnels', 'Network', '查看隧道', '隧道' + (p.tunnels.size ? ' ' + p.tunnels.size : ''))}
     ${btn('add-tunnel', 'Plus', '快速添加隧道')}</div>`;
   drawReadings(p);
+  $('[data-act=files]', el).setAttribute('aria-pressed', String(app.drawer === 'files'));
   $('[data-act=add-tunnel]', el).disabled = !valid;
   if (!valid && p.state === 'offline' && ['files', 'tunnels', 'tools'].includes(app.drawer))
     closePanel();
-  if (
-    valid &&
-    !app.drawer &&
-    (p.panel === 'files' || (p.panel === undefined && app.prefs.autoFiles !== false))
-  ) {
+  if (valid && !app.drawer && p.panel === undefined && app.prefs.autoFiles === true) {
     p.panel = 'files';
     run(() => openFiles(remote));
   } else if (valid && !app.drawer && p.panel === 'tunnels') showTunnels(p);

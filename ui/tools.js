@@ -1,11 +1,23 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow, UserAttentionType } from '@tauri-apps/api/window';
-import { $, app, device, esc, icon, panel, closePanel, time, toast, confirmAction } from './common.js';
+import {
+  $,
+  app,
+  device,
+  esc,
+  icon,
+  panel,
+  closePanel,
+  time,
+  toast,
+  confirmAction,
+} from './common.js';
 import { active, panes } from './sessions.js';
 import { currentDirectory } from './files.js';
 import { sameTarget } from './workspace.js';
 import { mergeHistory } from './history.js';
 import './tools.css';
+import { dockerPanel } from './docker.js';
 
 const enabled = () => (app.tools || []).filter((t) => t.enabled);
 const jobs = new Map();
@@ -28,8 +40,13 @@ function state(tool, key) {
 function targets(tool) {
   const map = new Map();
   if (tool.scopes.includes('local'))
-    map.set('local', { key: 'local', name: '本机 · Windows', id: null });
-  if (tool.scopes.includes('window')) map.set('window', { key: 'window', name: '当前窗口', id: null });
+    map.set('local', {
+      key: 'local',
+      name: app.platform === 'linux' ? '本机 · Linux' : '本机 · Windows',
+      id: null,
+    });
+  if (tool.scopes.includes('window'))
+    map.set('window', { key: 'window', name: '当前窗口', id: null });
   for (const p of panes()) {
     if (
       p.ready &&
@@ -227,6 +244,9 @@ export function toolsPanel(preferred) {
     tools.find((t) => history.some((row) => row.plugin === t.id && !row.read)) ||
     tools[0];
   let selected = app.page === 'term' ? active()?.dev?.id : null;
+  const openDocker = () => dockerPanel(tool, targets(tool), selected, (h) => valid(tool, h));
+  if (tool.capability === 'docker.containers' && (preferred || tools.length === 1))
+    return openDocker();
   app.drawer = 'tools';
   panel('插件', '<div id="tool-panel"></div>');
   let signature;
@@ -261,6 +281,11 @@ export function toolsPanel(preferred) {
     const pick = tool;
     $('#tool-choice').onchange = (e) => {
       tool = tools.find((t) => t.id === e.target.value);
+      if (tool.capability === 'docker.containers') {
+        draw();
+        openDocker();
+        return;
+      }
       root.replaceChildren();
       draw();
     };
@@ -283,7 +308,8 @@ export function toolsPanel(preferred) {
       root.replaceChildren();
       draw();
     };
-    $('#tool-run').onclick = () => execute(pick, h);
+    $('#tool-run').onclick = () =>
+      pick.capability === 'docker.containers' ? openDocker() : execute(pick, h);
     if (periodic) {
       $('#tool-hours').onchange = (e) => {
         s.hours = Number(e.target.value);
@@ -332,4 +358,6 @@ export function toolsPanel(preferred) {
     redraw = null;
   };
   draw();
+  if (tool.capability === 'sessions.count' && targets(tool).has('window'))
+    void execute(tool, targets(tool).get('window'));
 }

@@ -53,7 +53,7 @@ test('ongoing incident will notify again after fifteen minutes', () => {
 test('offline catalog hashes, signatures and ABI are distributable', () => {
   const index = JSON.parse(load('extensions/index.json'));
   assert.equal(index.api, 1);
-  assert.equal(index.entries.length, 6);
+  assert.equal(index.entries.length, 7);
   for (const { file, sha256 } of index.entries) {
     const raw = load('extensions/' + file);
     assert.equal(createHash('sha256').update(raw).digest('hex'), sha256);

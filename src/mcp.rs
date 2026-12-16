@@ -183,7 +183,7 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
         }).collect();
         app.db.log("MCP", "list_devices", "已查询")?;
         return Ok(
-            json!({"devices":devices,"queries":policy::READ,"service_queries":["systemctl status","systemctl is-active","systemctl is-enabled"],"management_requires_all_and_confirmation":policy::MANAGE}),
+            json!({"devices":devices,"queries":policy::templates(),"docker_logs":"docker logs [--tail 1..1000] [--since 5m|1h|30s] [--timestamps] <container> (default: last 200 lines, no follow)","service_queries":["systemctl status","systemctl is-active","systemctl is-enabled"],"management_requires_all_and_confirmation":policy::MANAGE}),
         );
     }
     let mut args = params["arguments"].as_object().context("缺少参数")?.clone();

@@ -15,7 +15,9 @@ const root = dirname(fileURLToPath(import.meta.url));
 const keyPath = process.env.TERN_SIGNING_KEY;
 const [op, ...args] = process.argv.slice(2);
 function pub(key) {
-  return Buffer.from(createPublicKey(key).export({ format: 'jwk' }).x, 'base64url').toString('base64');
+  return Buffer.from(createPublicKey(key).export({ format: 'jwk' }).x, 'base64url').toString(
+    'base64',
+  );
 }
 function pack(manifest, wasm, out, key) {
   const m = JSON.parse(readFileSync(manifest, 'utf8'));
@@ -23,7 +25,10 @@ function pack(manifest, wasm, out, key) {
     m.kind === 'tool' && m.api === 1 && /^[a-z][a-z0-9-]{0,30}\.[a-z][a-z0-9-]{0,30}$/.test(m.id),
     'Use a v1 tool manifest and author.name ID',
   );
-  assert(['events.read', 'files.clamav', 'sessions.count'].includes(m.capability), 'unknown capability');
+  assert(
+    ['events.read', 'files.clamav', 'sessions.count', 'docker.containers'].includes(m.capability),
+    'unknown capability',
+  );
   assert(/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(m.version), 'Use major.minor.patch');
   if (m.id.startsWith('tern.'))
     assert.equal(
@@ -47,7 +52,9 @@ function pack(manifest, wasm, out, key) {
     key: pub(key),
     signature: sign(null, Buffer.from(payload), key).toString('base64'),
   };
-  assert(verify(null, Buffer.from(payload), createPublicKey(key), Buffer.from(doc.signature, 'base64')));
+  assert(
+    verify(null, Buffer.from(payload), createPublicKey(key), Buffer.from(doc.signature, 'base64')),
+  );
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, JSON.stringify(doc));
   console.log(m.id, m.version, bytes.length, 'bytes', out);
@@ -73,7 +80,10 @@ if (op === 'keygen') {
 } else if (op === 'index') {
   const entries = args.map((name) => {
     const data = readFileSync(name);
-    return { file: name.split(/[\\/]/).pop(), sha256: createHash('sha256').update(data).digest('hex') };
+    return {
+      file: name.split(/[\\/]/).pop(),
+      sha256: createHash('sha256').update(data).digest('hex'),
+    };
   });
   console.log(JSON.stringify({ api: 1, entries }, null, 2));
 } else {
@@ -87,7 +97,7 @@ if (op === 'keygen') {
       pub(key),
       'This key does not match this build. Use pack with your own namespace.',
     );
-    for (const id of ['logs', 'clam', 'overview']) {
+    for (const id of ['logs', 'clam', 'overview', 'docker']) {
       pack(
         join(root, id, 'manifest.json'),
         join(root, 'target/wasm32-unknown-unknown/release/tern_' + id + '.wasm'),

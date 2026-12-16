@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod appearance;
 mod backup;
+mod docker;
 mod mcp;
 mod plugins;
 mod policy;
@@ -78,7 +79,7 @@ fn manage(hub: &Hub, op: &str, data: Value) -> Result<Value> {
                 "enabled": app.enabled,
                 "error": app.error,
                 "endpoint": mcp::endpoint(),
-                "allow": policy::READ,
+                "allow": policy::templates(),
                 "manage": policy::MANAGE,
                 "devices": app.db.devices()?,
                 "folders": app.db.groups()?,

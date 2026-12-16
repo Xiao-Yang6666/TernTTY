@@ -13,7 +13,7 @@
 
 ## 备份与恢复
 
-在「设置 → 备份」通过系统身份验证解锁。Windows 使用 Windows Hello 或 PIN，macOS 使用设备所有者认证，Linux 使用 polkit 的 auth_self。用户取消或系统验证不可用时保持锁定。验证通过后 5 分钟、切页或隐藏窗口自动锁定。此验证只保护应用内的备份操作，不加密整台电脑或当前 SQLite 配置库。
+在「设置 → 备份」通过系统身份验证解锁。Windows 优先使用 Windows Hello 或 PIN。未配置或缺少验证设备时，按提示在两分钟内按 Win + L 锁屏，再通过 Windows 解锁。应用仅检查同一登录会话的锁定与解锁状态，解锁方式由 Windows 管理，请确保系统要求登录验证。系统策略禁用或验证取消时不会切换验证方式。macOS 使用设备所有者认证，Linux 使用 polkit 的 auth_self。用户取消或系统验证不可用时保持锁定。验证通过后 5 分钟、切页或隐藏窗口自动锁定。此验证只保护应用内的备份操作，不加密整台电脑或当前 SQLite 配置库。
 
 手动备份和定时备份都使用 .ternbak。备份密码至少 10 个字符，请保存在独立的密码管理器中。使用 Zstd 22 级压缩、Argon2id 派生密钥（64 MiB，3 轮，并行度 4）与 AES-256-GCM 认证加密。每包独立生成盐和随机数，解压上限 8 MiB。请只导入可信备份。
 
@@ -23,11 +23,19 @@
 - OneDrive 仅使用 [应用文件夹](https://learn.microsoft.com/en-us/graph/onedrive-sharepoint-appfolder)，Google Drive 使用 [应用数据目录](https://developers.google.com/workspace/drive/api/guides/appdata)。请始终使用相同应用 ID 和账号。可在界面指定桌面 OAuth 客户端，或构建时设置 TERN_MICROSOFT_CLIENT_ID、TERN_GOOGLE_CLIENT_ID 和 TERN_GOOGLE_CLIENT_SECRET。使用 [微软公共客户端](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) 配置 localhost 重定向，Google 启用 Drive API 和 [桌面 OAuth 客户端](https://developers.google.com/identity/protocols/oauth2/native-app)。桌面包中的客户端信息可以被提取，切勿嵌入服务账号密钥或服务端私密凭据。
 - 默认不启用计划。可选每 1、6、12、24 或 168 小时一次，保存会替换当前计划。应用需运行，错过后下次运行补一次。明确勾选允许后，计划密码、目标和令牌由 Windows DPAPI 或系统钥匙串密钥保护，停用计划时移除。定时写入仓库每次复核私有状态。备份文件不自动删除，需自行管理空间和仓库历史。
 
+## Docker 容器
+
+在「设置 → 插件 → 发现」安装 Docker 容器，勾选允许访问的 SSH 设备。已安装插件只在「已安装」中管理，点击「…」可修改授权、停用或卸载。连接设备后，点终端顶部「Docker」打开弹窗。远端需有 /usr/bin/docker，登录用户需有访问 Docker 的权限。
+
+- 支持查看状态、镜像、端口、创建时间。选中容器后，读取最近 100、200、500 或 1,000 行日志。搜索在当前已加载的文本中进行，点击刷新重新获取。日志可能含敏感内容，请谨慎授权。
+- 插件读取需单独授权，关闭 MCP 不会关闭已授权的插件。设备权限为「读写」或「全部」时，允许在桌面端手动确认启动、停止、重启。插件不能自行执行命令。
+- MCP 可按设备规则执行 `docker ps -a`、`docker images`、`docker stats --no-stream`、`docker logs --since 10m --tail 100 api` 等。日志默认取末尾 200 行，上限 1,000 行，不支持持续跟随。服务变更仍需「全部」权限和逐次确认。
+
 ## 日常使用
 
 - 点击「新建 SSH」手动录入设备，或只勾选需要的 SSH 配置别名。支持密码、私钥文件、SSH Agent 和系统 SSH 配置。
-- 首页可搜索、收藏、拖动设备分组。点击设备返回已有会话，悬停后点击加号可另开标签。点击顶部「＋」回到连接首页。
-- SSH 登录后自动加载 SFTP。Linux 指标来自当前设备的 /proc 和根分区。文件和指标各用独立的 SSH 连接，均可在设置中关闭。某些交互式认证或非标准提示符可能需要手动打开文件。
+- 首页可搜索、收藏、拖动设备分组。点击设备返回已有会话，悬停后点击加号可另开标签。点击顶部「＋」弹出连接窗口，可搜索设备、选择最近连接、新建 SSH 或打开本地终端，Windows 另有 WSL。
+- SSH 登录后默认收起文件面板。点击「文件」后加载 SFTP，再点收起；可在设置中启用自动打开。右键或点击「…」操作文件。Linux 指标来自当前设备的 /proc 和根分区。文件和指标各用独立的 SSH 连接，均可在设置中关闭。某些交互式认证或非标准提示符可能需要手动打开文件。
 - 隧道将本机回环端口转发到当前设备的回环端口。每条本地连接单独使用 OpenSSH，关闭对应会话后停止，无需开放局域网监听。
 - 点击右下角齿轮配置终端、常用命令与 MCP。关闭窗口会保留会话，退出托盘程序会断开连接。
 

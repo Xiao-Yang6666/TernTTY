@@ -1,4 +1,5 @@
 // Render the bundled UI with synthetic IPC. Never read the desktop database or open an SSH connection.
+import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { mkdirSync } from 'node:fs';
 const browser = await chromium.launch({
@@ -11,11 +12,11 @@ try {
     deviceScaleFactor: 1.5,
   });
   page.setDefaultTimeout(6000);
-  const folder = new URL('../docs/images/', import.meta.url);
+  const folder = process.env.TERN_PREVIEW || 'docs/images';
   mkdirSync(folder, { recursive: true });
   const snap = async (name) => {
     await page.mouse.move(4, 4);
-    await page.screenshot({ path: 'docs/images/' + name + '.png', animations: 'disabled' });
+    await page.screenshot({ path: folder + '/' + name + '.png', animations: 'disabled' });
   };
   await page.addInitScript(() => {
     const machine = {
@@ -39,7 +40,7 @@ try {
         name,
         host: name.split(' ')[0].toLowerCase() + '.example.org',
         favorite: i === 0,
-        access: 'off',
+        access: i === 0 ? 'write' : 'off',
       })),
     ];
     const recent = devices.map((d, i) => ({
@@ -59,6 +60,8 @@ try {
         expires: Math.floor(Date.now() / 1000) + 86,
       },
     ];
+    window.filesCalled = 0;
+    window.operations = [];
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
       transformCallback: () => 1,
@@ -70,13 +73,42 @@ try {
               recent,
               enabled: true,
               folders: [],
-              version: '0.6.0',
+              version: '0.6.1',
               prefs: { font: 16, typeface: 'Consolas' },
-              tools: [],
+              tools: [
+                {
+                  id: 'tern.docker',
+                  capability: 'docker.containers',
+                  name: 'Docker 容器',
+                  revision: '1',
+                  enabled: true,
+                  scopes: ['demo', 'demo0'],
+                },
+              ],
               queue,
             };
           if (args.op === 'queue') return queue;
           if (args.op === 'remember') return recent;
+        }
+        if (cmd === 'run_plugin') {
+          const d = args.request.docker;
+          window.operations.push(d.op);
+          if (d.op === 'list')
+            return {
+              summary: { headline: '2 个容器 · 1 个运行中', rows: [] },
+              containers: ['api', 'worker'].map((name, i) => ({
+                name,
+                id: (i ? 'a' : 'b').repeat(64),
+                state: i ? 'exited' : 'running',
+                status: i ? 'Exited (0)' : 'Up 3 hours',
+                image: 'example/' + name + ':stable',
+                ports: '8080/tcp',
+                created: '2026-01-01',
+              })),
+            };
+          if (d.op === 'logs')
+            return { logs: 'example server listening\nERROR <script>text</script>\nOK\n' };
+          throw Error('已取消操作');
         }
         if (cmd === 'open_session') {
           const teal = '\x1b[38;2;101;223;190m',
@@ -108,7 +140,7 @@ try {
             prompt,
           ];
           setTimeout(() => args.output.onmessage(new TextEncoder().encode(lines.join('\r\n'))), 50);
-          return 'offline-demo';
+          return 'session-' + args.device;
         }
         if (cmd === 'monitor' && args.enabled)
           setTimeout(
@@ -117,6 +149,8 @@ try {
             20,
           );
         if (cmd === 'files') {
+          window.filesCalled++;
+          if (window.delayFiles) await new Promise((resolve) => (window.finishFiles = resolve));
           const path = '/home/dev/workspace';
           const entries = [
             'assets',
@@ -146,12 +180,69 @@ try {
   await page.locator('[data-act=connect]').first().waitFor();
   await snap('home');
   await page.locator('[data-act=connect]').first().click();
-  await page.locator('[data-entry]').first().waitFor();
+  const click = (sel) => page.locator(sel).first().click();
   await page.locator('#readings').getByText('12%').waitFor();
+  assert.equal(await page.evaluate(() => window.filesCalled), 0);
+  await click('[data-act=launch]');
+  await page.locator('[data-pick=wsl]').waitFor();
+  await page.locator('[data-pick=local]').waitFor();
+  await snap('launcher');
+  await page.fill('#pick-search', 'atlas');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('[data-tab]').count(), 1);
+  await click('[data-act=docker]');
+  await click('[data-container]');
+  await page.locator('#docker-log').getByText('listening', { exact: false }).waitFor();
+  assert.equal(await page.locator('[data-container-op]').count(), 0);
+  await page.fill('#log-search', 'error');
+  assert.equal(await page.innerText('#docker-log'), 'ERROR <script>text</script>');
+  await snap('docker');
+  await click('#modal [data-act=cancel]');
+  await click('#instruments [data-act=files]');
+  await page.locator('[data-entry]').first().waitFor();
   await snap('workspace');
+  await page.locator('[data-entry]').first().click({ button: 'right' });
+  await page.locator('[data-rename]').waitFor();
+  await snap('files-menu');
+  await page.keyboard.press('Escape');
+  await click('[data-act=fs-more]');
+  await click('[data-rename]');
+  await page.locator('#modal [name=name]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => (window.delayFiles = true));
+  await click('[data-act=fs-refresh]');
+  await click('[data-act=fs-more]');
+  assert.equal(await page.isDisabled('[data-rename]'), true);
+  await page.evaluate(() => window.finishFiles());
+  await page.locator('.action-menu').waitFor({ state: 'detached' });
+  await click('#instruments [data-act=files]');
+  assert.equal(await page.isVisible('#drawer'), false);
+  await click('#instruments [data-act=files]');
+  assert.equal(await page.evaluate(() => window.filesCalled), 2);
+  assert.equal(await page.isVisible('#list-progress'), false);
+  await click('[data-act=home]');
+  await click('[data-act=tab]');
+  assert.equal(await page.isVisible('#drawer'), false);
+  assert.equal(await page.evaluate(() => window.filesCalled), 2);
   await page.locator('[data-act=approvals]').click();
   await page.locator('[data-act=approve]').waitFor();
   await snap('approval');
+  await click('[data-act=close-panel]');
+  await page.keyboard.press('Control+Shift+t');
+  await click('[data-pick][data-id=demo0]');
+  await click('[data-act=docker]');
+  await click('[data-container]');
+  await click('[data-container-op=stop]');
+  await page.locator('#docker-status').getByText('已取消操作').waitFor();
+  await page.locator('[data-container]').nth(1).click();
+  await page.locator('[data-container-op=start]').waitFor();
+  await page.keyboard.press('Escape');
+  await click('[data-act=launch]');
+  await click('[data-pick=local]');
+  await click('[data-act=launch]');
+  await click('[data-pick=wsl]');
+  assert.equal(await page.locator('[data-tab]').count(), 4);
+  console.log('Workspace, Docker, SFTP, launch picker passed');
 } finally {
   await browser.close();
 }

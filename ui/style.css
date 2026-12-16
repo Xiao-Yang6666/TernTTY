@@ -1625,3 +1625,100 @@ input[type='checkbox'] {
 .tab-btn:is(:hover, :focus-within) [data-act='rename-tab'] {
   display: inline-flex;
 }
+.pick-body {
+  padding: 14px 20px 20px;
+  display: grid;
+  gap: 12px;
+}
+.pick-body .searchbox {
+  margin: 0;
+  height: 40px;
+  background: var(--bg);
+  padding: 0 12px;
+}
+.pick-actions {
+  display: flex;
+  gap: 8px;
+  margin: 2px 0 6px;
+}
+.pick-actions button {
+  flex: 1;
+  background: var(--faint);
+  border-radius: 8px;
+  height: 38px;
+  font-size: 13px;
+}
+.pick-actions svg {
+  color: var(--accent);
+}
+.pick-actions [data-pick='local'] svg {
+  color: var(--blue);
+}
+.pick-actions [data-pick='wsl'] svg {
+  color: var(--warm);
+}
+#pick-list {
+  max-height: min(40vh, 360px);
+  overflow: auto;
+}
+#pick-list button {
+  width: 100%;
+  justify-content: start;
+  padding: 11px;
+  gap: 12px;
+  border-radius: 7px;
+}
+#pick-list span,
+#pick-list small {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+#pick-list .push {
+  flex: none;
+  color: var(--accent);
+}
+.action-menu {
+  position: fixed;
+  z-index: 100;
+  margin: 0;
+  inset: auto;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+  padding: 5px;
+  box-shadow: 0 8px 28px #0004;
+  min-width: 150px;
+}
+.action-menu button {
+  display: flex;
+  justify-content: start;
+  width: 100%;
+  gap: 10px;
+  font-size: 13px;
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+.action-menu button:enabled:hover,
+#pick-list button:hover,
+.pick-actions button:hover {
+  background: var(--hover);
+}
+#instruments [aria-pressed='true'],
+.icon[aria-expanded='true'] {
+  color: var(--accent);
+  background: var(--soft);
+}
+@media (max-width: 840px) {
+  #readings span svg {
+    display: none;
+  }
+  #instruments,
+  #readings {
+    gap: 6px;
+  }
+  .session-tools .btn {
+    padding: 0 5px;
+  }
+}

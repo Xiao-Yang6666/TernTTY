@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["sdk","logs","clam","overview"]
+members = ["sdk","logs","clam","overview","docker"]
 
 [workspace.dependencies]
 tern-sdk = { path = "sdk" }

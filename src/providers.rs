@@ -22,7 +22,7 @@ async fn bounded(mut input: impl AsyncRead + Unpin, limit: usize) -> Result<Stri
     ensure!(buf.len() <= limit, "采样超过上限，未能获得完整报告");
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
-async fn run(cmd: std::process::Command, seconds: u64) -> Result<(String, String, i32)> {
+pub(crate) async fn run(cmd: std::process::Command, seconds: u64) -> Result<(String, String, i32)> {
     let mut child = ssh::spawn(cmd)?;
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();

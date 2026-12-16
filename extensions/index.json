@@ -14,6 +14,10 @@
       "sha256": "079d450127ee0f6d544b1ef4baab7cdf0c7ddb3a016ce476f56d187622fb627b"
     },
     {
+      "file": "docker.tern",
+      "sha256": "46cfeb154eeff268ca9e737349e8acc0aed6017bd7186d0e5b516b7524ec25bf"
+    },
+    {
       "file": "sakura.json",
       "sha256": "be3cb0b5a470763cb9ffd21edf290a0d0a233fef57eef87746964aee8d1cf150"
     },

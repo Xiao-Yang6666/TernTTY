@@ -28,12 +28,12 @@ export function editPolicy(dev) {
     '智能体权限 · ' + dev.name,
     `
     <section class="formsection" id="policy">
-      <label>设备权限上限 · 仅限 MCP</label>${segmented('access', dev.access, access)}
-      <small>只读允许查询，读写增加目录和文本写入，全部增加服务管理。</small>
+      <label>设备权限上限 · MCP 与 Docker 管理</label>${segmented('access', dev.access, access)}
+      <small>只读允许查询，读写增加目录和文本写入，全部增加 MCP 服务管理。已授权的 Docker 插件在读写或全部时可手动确认启停容器。</small>
       <label>审批模式</label>${segmented('mode', dev.mode, modes)}
       <small id="mode-help"></small>
       ${field('MCP 文件根目录', 'root', dev.root, '如 /srv/app，留空关闭文件工具')}
-      <details><summary>内置命令 · 自动允许清单</summary><p>帮我审批模式下，勾选的查询自动执行，其余查询逐次确认。留空使用全部内置查询。</p>
+      <details><summary>内置命令 · 自动允许清单</summary><p>帮我审批模式下，勾选的查询自动执行，其余查询逐次确认。留空使用全部内置查询。Docker 日志可能包含敏感信息，默认取末尾 200 行，支持 --tail 1–1000、--since 5m 和 --timestamps。</p>
         <div class="templates">${template.map((cmd) => `<label class="check"><input type="checkbox" name="allow" value="${esc(cmd)}" ${selected.has(cmd) ? 'checked' : ''}>${esc(cmd)}</label>`).join('')}</div></details>
       <label>规则试算 · 仅预览</label>
       <div class="line"><input id="sample" value="uptime">${btn('try', 'Play', '试算', '试算')}</div><small id="verdict"></small>
@@ -124,7 +124,7 @@ export async function securityContent() {
     <p>在首页将鼠标移到设备上，点击盾牌图标即可设置访问范围和审批方式。</p>`;
   } else if (app.security === 'policy') {
     el.innerHTML = `<div class="block"><h3>设备权限始终优先</h3><p>即使智能体选择完全访问，也只可使用本机开放的内置命令和文件工具。系统管理、脚本和复合命令默认拦截。人工终端独立使用。</p>
-      <details><summary>查看全部内置命令</summary><p>只读查询</p><div class="chips">${[...app.allow, 'systemctl status/is-active/is-enabled &lt;服务名&gt;'].map((cmd) => `<code>${cmd}</code>`).join('')}</div>
+      <details><summary>查看全部内置命令</summary><p>只读查询</p><div class="chips">${[...app.allow, 'systemctl status/is-active/is-enabled <服务名>'].map((cmd) => `<code>${esc(cmd)}</code>`).join('')}</div>
       <p>服务变更 · 全部权限并确认一次</p><div class="chips">${app.manage.map((cmd) => `<code>${cmd} &lt;服务名&gt;</code>`).join('')}</div></details></div>
       <p class="padded">单台设备的权限和命令试算位于首页设备行的「智能体权限」。</p>`;
   } else {

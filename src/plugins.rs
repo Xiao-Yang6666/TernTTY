@@ -22,6 +22,7 @@ const PREFIX: &str = "tool:";
 const OFFICIAL: &str = include_str!("release.pub");
 const EVENTS: &str = "events.read";
 const CLAM: &str = "files.clamav";
+const DOCKER: &str = "docker.containers";
 const COUNT: &str = "sessions.count";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,7 +109,7 @@ impl Package {
             "发布者不能使用保留的标识符"
         );
         ensure!(
-            matches!(m.capability.as_str(), EVENTS | CLAM | COUNT),
+            matches!(m.capability.as_str(), EVENTS | CLAM | COUNT | DOCKER),
             "插件请求了不支持的权限"
         );
         ensure!(
@@ -423,6 +424,7 @@ pub struct Request {
     hours: u32,
     path: Option<String>,
     total: Option<usize>,
+    docker: Option<crate::docker::Operation>,
 }
 fn authorize(db: &Store, r: &Request, target: Option<&Device>) -> Result<(Package, String)> {
     let item = load(db, &r.plugin)?.context("插件未安装")?;
@@ -437,10 +439,11 @@ fn authorize(db: &Store, r: &Request, target: Option<&Device>) -> Result<(Packag
         "请求无效"
     );
     ensure!(r.path.is_none() || cap == CLAM, "插件无文件扫描权限");
+    ensure!((cap == DOCKER) == r.docker.is_some(), "插件权限不匹配");
     let (key, hash) = match (cap, target) {
         (EVENTS, None) => ("local", String::new()),
         (COUNT, None) => ("window", String::new()),
-        (EVENTS | CLAM, Some(dev)) => {
+        (EVENTS | CLAM | DOCKER, Some(dev)) => {
             let expected = binding(&db.device(&dev.id)?.0);
             ensure!(expected == binding(dev), "设备已更改，请重新连接并授权");
             (dev.id.as_str(), expected)
@@ -452,22 +455,41 @@ fn authorize(db: &Store, r: &Request, target: Option<&Device>) -> Result<(Packag
 }
 #[tauri::command]
 pub async fn run_plugin(
+    app: tauri::AppHandle,
     hub: State<'_, Hub>,
     sessions: State<'_, Sessions>,
     jobs: State<'_, Jobs>,
     request: Request,
 ) -> IpcResult<Value> {
     let plugin = request.plugin.clone();
-    let action = if request.path.is_some() {
+    let action = if let Some(op) = &request.docker {
+        op.title()
+    } else if request.path.is_some() {
         "确认后扫描"
     } else {
         "插件执行"
     };
-    let result = run_inner(&hub, &sessions, &jobs, request).await;
+    let audit_device = request.docker.as_ref().and_then(|_| {
+        sessions
+            .lock()
+            .ok()?
+            .get(request.id.as_ref()?)?
+            .workspace
+            .target
+            .as_ref()
+            .map(|t| t.0.name.clone())
+    });
+    let action = match request.docker.as_ref().and_then(|op| op.write()) {
+        Some((_, id)) if id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit()) => {
+            format!("{action} · {}", &id[..12])
+        }
+        _ => action.to_owned(),
+    };
+    let result = run_inner(&app, &hub, &sessions, &jobs, request).await;
     if valid_id(&plugin) {
         let _ = hub.lock().unwrap().db.log(
-            &plugin,
-            action,
+            audit_device.as_deref().unwrap_or(&plugin),
+            &action,
             if result.is_ok() {
                 "完成"
             } else {
@@ -477,7 +499,13 @@ pub async fn run_plugin(
     }
     result.map_err(err)
 }
-async fn run_inner(hub: &Hub, sessions: &Sessions, jobs: &Jobs, r: Request) -> Result<Value> {
+async fn run_inner(
+    app: &tauri::AppHandle,
+    hub: &Hub,
+    sessions: &Sessions,
+    jobs: &Jobs,
+    r: Request,
+) -> Result<Value> {
     let target = if let Some(id) = &r.id {
         Some(
             sessions
@@ -493,8 +521,24 @@ async fn run_inner(hub: &Hub, sessions: &Sessions, jobs: &Jobs, r: Request) -> R
     let (pkg, scope) = authorize(&hub.lock().unwrap().db, &r, target.as_ref().map(|t| &t.0))?;
     let _lease = acquire(jobs, &r.plugin, &scope)?;
     let cap = pkg.meta.capability.clone();
+    let validate_docker = || -> Result<()> {
+        let Some(op) = &r.docker else { return Ok(()) };
+        let dev = &target.as_ref().context("请连接 SSH 设备")?.0;
+        let db = &hub.lock().unwrap().db;
+        let current = db.device(&dev.id)?.0;
+        ensure!(binding(&current) == binding(dev), "设备已更改");
+        op.check(&current.access)
+    };
+    validate_docker()?;
+    if let (Some(op), Some((dev, _))) = (&r.docker, &target) {
+        op.confirm(app, dev).await?;
+    }
     let collect = async {
         match (cap.as_str(), &target) {
+            (DOCKER, Some((dev, secret))) => {
+                crate::docker::collect(dev, secret, r.docker.as_ref().context("无效的容器操作")?)
+                    .await
+            }
             (EVENTS, None) => providers::local(r.hours).await,
             (EVENTS, Some((dev, secret))) => providers::remote(dev, secret, r.hours).await,
             (CLAM, Some((dev, secret))) => match &r.path {
@@ -508,6 +552,7 @@ async fn run_inner(hub: &Hub, sessions: &Sessions, jobs: &Jobs, r: Request) -> R
         }
     };
     let valid = || -> Result<()> {
+        validate_docker()?;
         if let Some(id) = &r.id {
             ensure!(sessions.lock().unwrap().contains_key(id), "SSH 会话已断开")
         }
@@ -522,6 +567,7 @@ async fn run_inner(hub: &Hub, sessions: &Sessions, jobs: &Jobs, r: Request) -> R
         }
         Ok(())
     };
+    valid()?;
     tokio::pin!(collect);
     let input = loop {
         tokio::select! {
@@ -530,6 +576,16 @@ async fn run_inner(hub: &Hub, sessions: &Sessions, jobs: &Jobs, r: Request) -> R
         }
     };
     valid()?;
+    if cap == DOCKER {
+        // Only the signed module's summary is rendered. IDs and logs come from the host.
+        if input["containers"].is_null() {
+            return Ok(input);
+        }
+        let copy = input.clone();
+        let view = tokio::task::spawn_blocking(move || pkg.execute(Some(copy))).await??;
+        valid()?;
+        return Ok(json!({"summary":view,"containers":input["containers"]}));
+    }
     let result = tokio::task::spawn_blocking(move || pkg.execute(Some(input))).await?;
     valid()?;
     result
@@ -735,7 +791,63 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn docker_scope_and_revision() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Store::open(&dir.path().join("test.sqlite"))?;
+        let dev = db.save(
+            Device {
+                name: "test".into(),
+                host: "sample.test".into(),
+                ..Default::default()
+            },
+            None,
+        )?;
+        let other = db.save(
+            Device {
+                name: "other".into(),
+                host: "other.test".into(),
+                ..Default::default()
+            },
+            None,
+        )?;
+        let text = sample("docker")?;
+        let rows = change(
+            &db,
+            Change {
+                op: "install".into(),
+                id: "tern.docker".into(),
+                scopes: vec![dev.id.clone()],
+                text: Some(text.clone()),
+                revision: None,
+            },
+            Some(Package::parse(&text)?),
+        )?;
+        let mut req = Request {
+            plugin: "tern.docker".into(),
+            revision: rows[0]["revision"].as_str().unwrap().into(),
+            id: Some("session".into()),
+            hours: 1,
+            path: None,
+            total: None,
+            docker: Some(crate::docker::Operation::List),
+        };
+        authorize(&db, &req, Some(&dev))?;
+        assert!(authorize(&db, &req, None).is_err());
+        assert!(authorize(&db, &req, Some(&other)).is_err());
+        req.docker = None;
+        assert!(authorize(&db, &req, Some(&dev)).is_err());
+        req.docker = Some(crate::docker::Operation::List);
+        req.revision = "expired".into();
+        assert!(authorize(&db, &req, Some(&dev)).is_err());
+        Ok(())
+    }
+    #[test]
     fn independent_signed_tools() -> Result<()> {
+        let docker = Package::parse(&sample("docker")?)?;
+        assert_eq!(
+            docker.execute(Some(json!({"containers":[{"state":"running"}]})))?["headline"],
+            "1 个容器 · 1 个运行中"
+        );
         let overview = Package::parse(&sample("overview")?)?;
         assert_eq!(
             overview.execute(Some(json!({"total":4,"online":3})))?["rows"][1][1],
@@ -795,6 +907,7 @@ mod tests {
             path: None,
             hours: 1,
             total: None,
+            docker: None,
         };
         assert!(authorize(&db, &r, None).is_err());
         let items = change(

@@ -5,6 +5,7 @@ import {
   $,
   $$,
   app,
+  actionMenu,
   btn,
   bytes,
   confirmAction,
@@ -42,7 +43,8 @@ function visible(ctx) {
 const pathJoin = (dir, name) => (dir === '/' ? '' : dir) + '/' + name;
 const parent = (path) => path.slice(0, path.lastIndexOf('/')) || '/';
 const valid = (name) => {
-  if (!name || ['.', '..'].includes(name) || /[\/\\\x00-\x1f]/.test(name)) throw new Error('文件名无效');
+  if (!name || ['.', '..'].includes(name) || /[\/\\\x00-\x1f]/.test(name))
+    throw new Error('文件名无效');
   return name;
 };
 async function request(ctx, op, path, options = {}) {
@@ -57,11 +59,12 @@ async function request(ctx, op, path, options = {}) {
 function row(entry, i) {
   return `<div class="file" data-entry="${i}">
     <button data-act="fs-open" title="${esc(entry.name)} · ${entry.mode} · ${time(entry.time)}">${icon(entry.link ? 'Link2' : entry.dir ? 'Folder' : 'FileText')}<span>${esc(entry.name)}</span></button>
-    <small>${entry.dir ? '' : bytes(entry.size)}</small>${entry.dir ? '' : btn('fs-download', 'Download', '下载')}${btn('fs-more', 'Settings2', '文件操作')}</div>`;
+    <small>${entry.dir ? '' : bytes(entry.size)}</small>${entry.dir ? '' : btn('fs-download', 'Download', '下载')}${btn('fs-more', 'Ellipsis', '更多文件操作')}</div>`;
 }
 function drawFiles(ctx) {
   if (!visible(ctx)) return;
   const list = $('.filelist');
+  if ($('[data-act=fs-more][aria-expanded=true]', list)) $('.action-menu')?.dismiss();
   const q = $('#file-filter').value.toLowerCase();
   const filtered = ctx.list
     .map((entry, index) => ({ entry, index }))
@@ -74,7 +77,9 @@ function drawFiles(ctx) {
     .join('');
   list.innerHTML =
     rows +
-      (filtered.length > ctx.limit ? btn('fs-next', null, '显示更多', '显示更多', 'more-rows') : '') ||
+      (filtered.length > ctx.limit
+        ? btn('fs-next', null, '显示更多', '显示更多', 'more-rows')
+        : '') ||
     (ctx.loading
       ? '<div class="skeleton" aria-label="读取目录">' + '<i></i>'.repeat(6) + '</div>'
       : ctx.failed
@@ -83,7 +88,9 @@ function drawFiles(ctx) {
   if (!$('#list-progress').hidden) {
     for (const row of $$('[data-entry]', list)) {
       for (const button of $$('button', row)) {
-        button.disabled = button.dataset.act !== 'fs-open' || !ctx.list[row.dataset.entry].dir;
+        button.disabled =
+          button.dataset.act !== 'fs-more' &&
+          (button.dataset.act !== 'fs-open' || !ctx.list[row.dataset.entry].dir);
       }
     }
   }
@@ -91,6 +98,7 @@ function drawFiles(ctx) {
 }
 function cancel(ctx) {
   if (!ctx || ctx.cancelled) return;
+  if ($('.filelist [aria-expanded=true]')) $('.action-menu')?.dismiss();
   ctx.cancelled = true;
   clearInterval(ctx.timer);
   ctx.finish?.();
@@ -140,12 +148,25 @@ export async function openFiles(dev, path = locations.get(dev?.id) || '.') {
     ctx.limit = 150;
     drawFiles(ctx);
   };
+  $('.filelist').oncontextmenu = (e) => {
+    const action = e.target.closest('[data-entry]')?.querySelector('[data-act=fs-more]');
+    if (!action) return;
+    e.preventDefault();
+    action.click();
+  };
   const status = $('#list-progress');
   const setLocked = (locked) => {
     for (const button of $$('[data-act=fs-mkdir],[data-act=fs-new],[data-act=fs-upload]'))
       button.disabled = locked;
     $('.filelist').classList.toggle('stale', locked);
   };
+  if (cached && !previous && performance.now() - cached.saved < 5_000) {
+    ctx.loading = false;
+    status.hidden = true;
+    setLocked(false);
+    drawFiles(ctx);
+    return;
+  }
   setLocked(true);
   drawFiles(ctx);
   $('.filelist').scrollTop = scroll;
@@ -186,7 +207,8 @@ export async function openFiles(dev, path = locations.get(dev?.id) || '.') {
         ctx.list = chunks;
         updatePath();
       }
-      if (chunks.length - event.entries.length < ctx.limit || $('#file-filter').value) drawFiles(ctx);
+      if (chunks.length - event.entries.length < ctx.limit || $('#file-filter').value)
+        drawFiles(ctx);
       else $('#file-count').textContent = chunks.length + ' 项';
     }
     ctx.phase = '已读取 ' + chunks.length + ' 项';
@@ -207,7 +229,7 @@ export async function openFiles(dev, path = locations.get(dev?.id) || '.') {
     ctx.loading = false;
     ctx.path = ctx.displayPath = ctx.requested = result.path;
     ctx.list = chunks.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
-    ctx.snapshot = { path: ctx.path, list: ctx.list };
+    ctx.snapshot = { path: ctx.path, list: ctx.list, saved: performance.now() };
     locations.set(dev.id, ctx.path);
     cache.set(keyFor(dev, ctx.path), ctx.snapshot);
     while (cache.size > 12) cache.delete(cache.keys().next().value);
@@ -290,6 +312,72 @@ export async function fileAction(action, target) {
   }
   if (action === 'fs-refresh') return openFiles(dev, $('#path').value.trim() || path);
   if (action === 'fs-up' && path.startsWith('/')) return openFiles(dev, parent(path));
+  if (action === 'fs-more' && entry) {
+    const stale = ctx.loading || !$('#list-progress').hidden;
+    const item = (key, label, glyph, fn) => [
+      key,
+      label,
+      glyph,
+      () => {
+        if (!visible(ctx) || !target.isConnected || ctx.displayPath !== path) return;
+        return fn();
+      },
+      stale,
+    ];
+    return actionMenu(target, [
+      [
+        'copy',
+        '复制路径',
+        'Copy',
+        async () => {
+          await navigator.clipboard.writeText(source);
+          toast('已复制路径');
+        },
+      ],
+      stale &&
+        !ctx.loading && [
+          'retry',
+          '重新读取目录',
+          'RefreshCw',
+          () => openFiles(dev, ctx.displayPath),
+        ],
+      entry.dir
+        ? ['browse', '打开目录', 'FolderOpen', () => openFiles(dev, source)]
+        : item('download', '下载', 'Download', () => fileAction('fs-download', target)),
+      item('rename', '重命名', 'Pencil', () =>
+        dialog(
+          '重命名',
+          field('名称', 'name', entry.name, '', 'text', true),
+          '重命名',
+          async (form) => {
+            const name = valid(form.get('name'));
+            if (name === entry.name) return;
+            await request(ctx, 'rename', source, { to: pathJoin(path, name) });
+            refresh();
+          },
+        ),
+      ),
+      item('mode', '修改权限', 'ShieldCheck', () =>
+        dialog(
+          '修改权限 · ' + entry.name,
+          field('文件权限', 'mode', entry.mode),
+          '应用',
+          async (form) => {
+            const to = form.get('mode');
+            if (to === entry.mode) return;
+            await request(ctx, 'chmod', source, { to });
+            refresh();
+          },
+        ),
+      ),
+      item('remove', entry.dir ? '删除空目录' : '删除文件', 'Trash2', () =>
+        confirmAction('确认删除', dev.name + ' · ' + source, async () => {
+          await request(ctx, entry.dir ? 'rmdir' : 'delete', source);
+          refresh();
+        }),
+      ),
+    ]);
+  }
   if (ctx.loading || !$('#list-progress').hidden) {
     toast('请在目录加载完成后操作');
     return;
@@ -345,26 +433,5 @@ export async function fileAction(action, target) {
         $('.editor', modal).value = result.content;
       }
       break;
-    case 'fs-more': {
-      dialog(
-        entry.name,
-        field('重命名', 'name', entry.name) +
-          field('文件权限', 'mode', entry.mode) +
-          `<button class="btn danger" type="button" id="remove-file">删除${entry.dir ? '空目录' : '文件'}</button>`,
-        '应用',
-        async (form) => {
-          const name = valid(form.get('name'));
-          if (form.get('mode') !== entry.mode)
-            await request(ctx, 'chmod', source, { to: form.get('mode') });
-          if (name !== entry.name) await request(ctx, 'rename', source, { to: pathJoin(path, name) });
-          refresh();
-        },
-      );
-      $('#remove-file').onclick = () =>
-        confirmAction('确认删除', dev.name + ' · ' + source, async () => {
-          await request(ctx, entry.dir ? 'rmdir' : 'delete', source);
-          refresh();
-        });
-    }
   }
 }

@@ -50,6 +50,7 @@ export function refreshHome() {
   if (app.page === 'home' && $('#groups')) tree();
 }
 export function renderBar() {
+  leaveBackup();
   const terminal = app.page === 'term';
   const tabScroll = $('#tabs')?.scrollLeft || 0;
   $('#bar').innerHTML = `<div id="tabs">
@@ -96,6 +97,76 @@ export function renderStatus() {
     <button data-act="approvals">${icon('Bell', 14)}待审批 ${app.queue.length}</button>
     ${btn('settings', 'Settings', '设置')}`;
   renderWidgets();
+}
+function launcher() {
+  modal.className = 'launcher';
+  modal.setAttribute('aria-label', '新建连接');
+  modal.innerHTML = `<div class="heading"><h2>新建连接</h2>${btn('cancel', 'X', '关闭')}</div>
+    <div class="pick-body"><div class="searchbox">${icon('Search')}<input id="pick-search" autofocus autocomplete="off" placeholder="搜索设备、分组或输入 user@host:port" aria-label="查找连接"></div>
+    <div class="pick-actions">
+      <button data-pick="local">${icon('SquareTerminal')}${windows() ? 'PowerShell' : '本地终端'}</button>
+      ${windows() ? `<button data-pick="wsl">${icon('Terminal')}WSL</button>` : ''}
+      <button data-pick="add">${icon('Server')}新建 SSH</button>
+    </div>
+    <small id="pick-heading"></small><div id="pick-list"></div></div>`;
+  const search = $('#pick-search'),
+    list = $('#pick-list');
+  function draw() {
+    const q = search.value.trim().toLowerCase();
+    const recent = (app.recent || []).map((item) => device(item.id)).filter(Boolean);
+    const matches = q
+      ? app.devices.filter((d) =>
+          [d.name, app.folders.find((g) => g.id === d.group)?.name, address(d)].some((s) =>
+            s?.toLowerCase().includes(q),
+          ),
+        )
+      : recent.length
+        ? recent
+        : app.devices;
+    $('#pick-heading').textContent = q ? '搜索结果' : recent.length ? '最近连接' : '全部设备';
+    list.innerHTML =
+      matches
+        .map((d) => {
+          const live = panes().some(
+            (p) => !p.closed && p.state !== 'offline' && p.dev?.id === d.id,
+          );
+          return `<button data-pick="device" data-id="${esc(d.id)}"><i class="dot ${live ? 'live' : ''}"></i><span>${esc(d.name)}</span><small>${esc(address(d))}</small>${live ? '<small class="push">返回会话</small>' : ''}</button>`;
+        })
+        .join('') ||
+      (q
+        ? `<button data-pick="quick">${icon('ArrowUpRight')}连接 <span>${esc(search.value.trim())}</span></button>`
+        : '<p>暂无连接记录，可以先添加 SSH 设备。</p>');
+  }
+  search.oninput = draw;
+  const handle = (e) => {
+    const button = e.target.closest('[data-pick]');
+    if (!button) return;
+    const kind = button.dataset.pick;
+    modal.close();
+    if (kind === 'device') {
+      const d = device(button.dataset.id);
+      if (d) openTarget(d);
+    } else if (kind === 'quick') quickConnect(search.value.trim());
+    else if (kind === 'add') addDevice('', true);
+    else newTab(null, '', kind === 'wsl');
+  };
+  $('.pick-body').onclick = handle;
+  $('.pick-body').onkeydown = (e) => {
+    if (e.key === 'Enter' && e.target === search) {
+      e.preventDefault();
+      $('button', list)?.click();
+    }
+    if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    e.preventDefault();
+    const items = [search, ...$$('button', list)];
+    items[
+      (items.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+    ].focus();
+  };
+  draw();
+  modal.addEventListener('close', () => modal.removeAttribute('aria-label'), { once: true });
+  modal.showModal();
+  search.focus();
 }
 function workspace() {
   return `<div class="launch">
@@ -149,7 +220,7 @@ function preferences() {
     ${check('completion', '命令补全', '输入时显示建议，Alt + / 可随时唤起')}
     ${check('restore', '恢复会话', '启动时重新打开上次的标签和分屏', false)}
     <h3>SSH 工作区</h3>
-    ${check('autoFiles', '自动打开文件', 'SSH 登录后自动加载 SFTP 目录')}
+    ${check('autoFiles', '自动打开文件', '默认关闭，点击「文件」时加载 SFTP 目录', false)}
     ${check('metrics', '设备性能', '在当前 SSH 会话中每 5 秒读取 Linux 处理器、内存和磁盘用量')}
     <div class="pref"><span>最近连接<small>保留最近 12 个连接，清空记录不会删除设备。</small></span>${btn('clear-recent', 'Trash2', '清空最近连接', '清空')}</div>
     <small>设置自动保存 · 关闭窗口后保留会话，退出托盘程序将断开连接。</small>
@@ -247,7 +318,6 @@ function rename(tab) {
   input.select();
 }
 export function render() {
-  leaveBackup();
   renderBar();
   renderStatus();
   const terminal = app.page === 'term';
@@ -339,7 +409,7 @@ async function act(target) {
       break;
 
     case 'launch':
-      home(true);
+      launcher();
       break;
     case 'recent':
     case 'devices':
@@ -399,6 +469,14 @@ async function act(target) {
       render();
       $('#home').scrollTop = 0;
       break;
+    case 'docker': {
+      const tool = app.tools?.find(
+        (t) =>
+          t.enabled && t.capability === 'docker.containers' && t.scopes.includes(active()?.dev?.id),
+      );
+      if (tool) toolsPanel(tool.id);
+      break;
+    }
     case 'tools':
       app.drawer === 'tools' ? closePanel() : toolsPanel();
       break;
@@ -425,7 +503,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener(
   'keydown',
   (e) => {
-    if (modal.open) return;
+    if (modal.open || $('.action-menu')) return;
     const key = e.key.toLowerCase();
     if (key === 'escape' && $('.suggestions:not([hidden])')) return;
     if (key === 'escape' && app.drawer) {
@@ -447,7 +525,7 @@ document.addEventListener(
     if (!e.shiftKey) return;
     const action = {
       p: () => home(true),
-      t: () => home(true),
+      t: launcher,
       k: () => home(true),
       w: () => app.page === 'term' && closePane(active()),
       f: () => app.page === 'term' && showSearch(),

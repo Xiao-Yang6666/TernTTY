@@ -200,11 +200,16 @@ export function panel(title, body) {
   app.cancelPanel = null;
   const el = $('#drawer');
   el.hidden = false;
+  $('[data-act=files]', $('#instruments'))?.setAttribute(
+    'aria-pressed',
+    String(app.drawer === 'files'),
+  );
   el.innerHTML = `<div class="heading"><h2>${esc(title)}</h2>${btn('close-panel', 'X', '收起')}</div>${body}`;
 }
 export function closePanel() {
   app.cancelPanel?.();
   app.cancelPanel = null;
+  $('[data-act=files]', $('#instruments'))?.setAttribute('aria-pressed', 'false');
   app.drawer = '';
   $('#drawer').hidden = true;
   $('#drawer').innerHTML = '';
@@ -224,4 +229,87 @@ export const confirmAction = (title, detail, submit) =>
   dialog(title, `<p class="break">${esc(detail)}</p>`, '确认', submit);
 export function run(action) {
   return Promise.resolve().then(action).catch(fail);
+}
+export function actionMenu(anchor, items) {
+  const menu = document.createElement('div');
+  const native = typeof menu.showPopover === 'function';
+  menu.className = 'action-menu';
+  menu.setAttribute('role', 'menu');
+  if (native) menu.setAttribute('popover', 'auto');
+  menu.innerHTML = items
+    .filter(Boolean)
+    .map(
+      ([action, label, glyph, fn, disabled]) =>
+        `<button role="menuitem" data-${action}="${esc(anchor.dataset.more || '')}" ${disabled ? 'disabled' : ''} class="${action === 'remove' ? 'danger' : ''}">${icon(glyph, 15)}${esc(label)}</button>`,
+    )
+    .join('');
+  anchor.setAttribute('aria-expanded', 'true');
+  document.body.append(menu);
+  const stop = new AbortController();
+  const cleanup = () => {
+    anchor.setAttribute('aria-expanded', 'false');
+    stop.abort();
+    queueMicrotask(() => menu.remove());
+  };
+  const close = () => (native ? menu.hidePopover() : cleanup());
+  menu.dismiss = close;
+  if (native)
+    menu.onbeforetoggle = (e) => {
+      if (e.newState === 'closed') cleanup();
+    };
+  else
+    document.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (!menu.contains(e.target)) close();
+      },
+      { signal: stop.signal, capture: true },
+    );
+  menu.addEventListener('focusout', (e) => {
+    if (e.relatedTarget && !menu.contains(e.relatedTarget)) close();
+  });
+  const buttons = $$('button', menu);
+  items.filter(Boolean).forEach(
+    (item, i) =>
+      (buttons[i].onclick = () => {
+        close();
+        if (anchor.isConnected) run(item[3]);
+      }),
+  );
+  menu.onkeydown = (e) => {
+    const choices = buttons.filter((b) => !b.disabled);
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+      anchor.focus();
+    }
+    if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+      e.preventDefault();
+      choices[
+        (choices.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1) + choices.length) %
+          choices.length
+      ]?.focus();
+    }
+  };
+  if (native) menu.showPopover();
+  const box = anchor.getBoundingClientRect();
+  menu.style.left =
+    Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, box.right - menu.offsetWidth)) + 'px';
+  menu.style.top =
+    Math.max(
+      8,
+      box.bottom + menu.offsetHeight + 10 > innerHeight
+        ? box.top - menu.offsetHeight - 4
+        : box.bottom + 4,
+    ) + 'px';
+  window.addEventListener('resize', close, { signal: stop.signal });
+  document.addEventListener(
+    'scroll',
+    (e) => {
+      if (!menu.contains(e.target)) close();
+    },
+    { capture: true, signal: stop.signal },
+  );
+  buttons.find((b) => !b.disabled)?.focus({ preventScroll: true });
 }

@@ -3,7 +3,7 @@ Unicode true
 !include LogicLib.nsh
 Name "TernTTY"
 !ifndef VERSION
-!define VERSION "0.6.0"
+!define VERSION "0.6.1"
 !endif
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\TernTTY"
 RequestExecutionLevel user
@@ -89,6 +89,7 @@ Section "Uninstall"
  Delete "$INSTDIR\extensions\logs.tern"
  Delete "$INSTDIR\extensions\clam.tern"
  Delete "$INSTDIR\extensions\overview.tern"
+ Delete "$INSTDIR\extensions\docker.tern"
  Delete "$INSTDIR\extensions\utc.json"
  Delete "$INSTDIR\extensions\uptime.json"
  Delete "$INSTDIR\extensions\sakura.json"

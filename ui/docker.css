@@ -1,0 +1,112 @@
+dialog.docker {
+  width: min(1050px, 95vw);
+}
+.docker .heading {
+  gap: 12px;
+}
+.docker .heading h2 {
+  flex: 1;
+}
+.docker .heading select {
+  max-width: 40%;
+}
+#docker-body {
+  display: grid;
+  grid-template-columns: clamp(200px, 24vw, 285px) minmax(0, 1fr);
+  height: min(690px, 74vh);
+  border-top: 1px solid var(--stroke);
+}
+#docker-body aside,
+#docker-body section {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+#docker-body aside {
+  border-right: 1px solid var(--stroke);
+}
+#docker-body input,
+.docker select,
+#docker-body .btn {
+  font-size: 13px;
+  height: 34px;
+  padding: 6px 10px;
+  flex-shrink: 0;
+}
+#docker-search input {
+  flex: 1;
+}
+#docker-search select {
+  width: auto;
+}
+#containers {
+  overflow: auto;
+  display: grid;
+  gap: 4px;
+}
+#containers button {
+  display: grid;
+  text-align: left;
+  gap: 3px;
+  justify-content: stretch;
+  padding: 10px;
+  border-radius: 8px;
+}
+#containers button:disabled {
+  opacity: 1;
+  cursor: progress;
+}
+#containers strong,
+#containers small,
+#docker-meta h3 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#containers .dot {
+  display: inline-block;
+  margin: 0 9px 2px 0;
+}
+#containers button:hover {
+  background: var(--hover);
+}
+#containers [aria-pressed='true'] {
+  background: var(--soft);
+  color: var(--accent);
+}
+#docker-summary {
+  color: var(--muted);
+  font-size: 12px;
+}
+#docker-meta,
+#docker-status {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  max-height: 26%;
+  user-select: text;
+  flex: none;
+}
+#docker-meta:empty,
+#docker-status:empty {
+  display: none;
+}
+#docker-meta p {
+  margin-top: 4px;
+}
+#docker-log {
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  flex: 1;
+  overflow: auto;
+  margin: 0;
+  border-radius: 8px;
+  background: var(--bg);
+  font:
+    13px/1.65 Consolas,
+    monospace;
+  padding: 14px;
+}

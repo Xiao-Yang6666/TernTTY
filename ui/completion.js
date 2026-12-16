@@ -26,6 +26,7 @@ const remote = [
   ['docker ps', '运行中的容器'],
   ['docker ps -a', '所有容器'],
   ['docker compose ps', 'Compose 服务'],
+  ['docker logs --tail 200 ', '查看最近 200 行日志'],
   ['docker logs -f ', '查看容器日志'],
   ['docker images', '镜像列表'],
   ['docker stats', '容器资源占用'],
