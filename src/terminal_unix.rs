@@ -57,7 +57,7 @@ pub fn start(
     done: impl FnOnce(i32) + Send + 'static,
 ) -> Result<Session> {
     ensure!(!wsl, "WSL 仅适用于 Windows");
-    let mut cmd = if let Some((dev, secret)) = &device {
+    let cmd = if let Some((dev, secret)) = &device {
         ssh::interactive(dev, secret, tmux)?
     } else {
         let mut c = Command::new(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()));
@@ -67,6 +67,16 @@ pub fn start(
         }
         c
     };
+    start_command(device, cmd, [cols, rows], output, done)
+}
+
+pub fn start_command(
+    device: Option<(Device, String)>,
+    mut cmd: Command,
+    [cols, rows]: [u16; 2],
+    output: Channel<Response>,
+    done: impl FnOnce(i32) + Send + 'static,
+) -> Result<Session> {
     let (mut m, mut s) = (-1, -1);
     let (master, slave) = unsafe {
         if libc::openpty(

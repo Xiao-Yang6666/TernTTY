@@ -11,9 +11,9 @@
     {
       "file": "docker.tern",
       "id": "tern.docker",
-      "version": "1.2.0",
-      "minApp": "0.6.5",
-      "sha256": "442e5a5aba4633cbbfadfeb9b3cb023ccbe078df67746a00e3e6a8efaee2965d"
+      "version": "1.2.1",
+      "minApp": "0.6.6",
+      "sha256": "98587b517eb5351c430ef2762e7d065d275da3785fc903cc47746bb9262476b0"
     },
     {
       "file": "logs.tern",

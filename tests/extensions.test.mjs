@@ -80,7 +80,20 @@ test('offline catalog hashes, signatures and ABI are distributable', () => {
     if (file === 'docker.tern')
       assert.deepEqual(
         manifest.mcp.map((m) => m.name),
-        ['list', 'logs', 'search_logs', 'log_summary', 'log_context'],
+        [
+          'list',
+          'logs',
+          'search_logs',
+          'log_summary',
+          'log_context',
+          'start',
+          'stop',
+          'restart',
+          'list_dir',
+          'read_file',
+          'write_file',
+          'make_dir',
+        ],
       );
     const mod = new WebAssembly.Module(Buffer.from(wasm, 'base64'));
     assert.equal(WebAssembly.Module.imports(mod).length, 0);

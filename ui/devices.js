@@ -280,6 +280,7 @@ export function tree() {
   const sessionIds = new Set(
     panes()
       .filter((p) => p.state !== 'offline')
+      .filter((p) => !p.resource)
       .map((p) => p.dev?.id || (p.wsl ? '@wsl' : '@local')),
   );
   const match = (text) => text.toLowerCase().includes(query);

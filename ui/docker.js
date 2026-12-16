@@ -4,7 +4,10 @@ import { $$, esc, icon } from './common.js';
 import './docker.css';
 import { logRows, filterRows } from './log-lines.js';
 
-export function dockerPanel(root, { tool, id, name, access, deviceId, restore, stars, saveStars }) {
+export function dockerPanel(
+  root,
+  { tool, id, name, access, deviceId, workspace, restore, stars, saveStars },
+) {
   const $ = (selector) => root.querySelector(selector);
   root.className = 'docker';
   root.innerHTML = `<div id="docker-body">
@@ -295,6 +298,8 @@ export function dockerPanel(root, { tool, id, name, access, deviceId, restore, s
       })
       .join('');
     meta.innerHTML = `<div class="line">${picker}<div id="container-tabs" role="group" aria-label="已打开的容器">${tabs}</div>
+      ${workspace && c.state === 'running' && ['read', 'write', 'all'].includes(access) && tool.workspace?.files ? `<button class="icon" data-resource="files" title="容器文件" aria-label="容器文件">${icon('FolderOpen', 15)}</button>` : ''}
+      ${workspace && c.state === 'running' && tool.workspace?.terminal ? `<button class="icon" data-resource="terminal" aria-label="容器终端" ${access === 'all' && tool.terminalScopes?.includes(deviceId) ? 'title="容器终端"' : 'disabled title="需设备全部权限，并在插件管理中授权容器终端"'}>${icon('Terminal', 15)}</button>` : ''}
       <button class="icon" data-pin="${esc(c.id)}" aria-pressed="${pinned.has(c.id)}" title="${pinned.has(c.id) ? '取消固定' : '固定当前容器'}">${icon('Star', 14)}</button>
       <button class="icon" id="docker-compare" title="与另一个已打开的容器对比" aria-pressed="${!!comparison}">${icon('Columns2', 14)}</button>
       <button class="text" id="container-details" aria-expanded="false" title="镜像、容器 ID、创建时间和端口">${t('详情')} ${icon('ChevronDown', 13)}</button>
@@ -320,6 +325,8 @@ export function dockerPanel(root, { tool, id, name, access, deviceId, restore, s
   meta.onclick = (e) => {
     const b = e.target.closest('button');
     if (!b) return;
+    if (b.dataset.resource && current?.state === 'running')
+      return workspace(b.dataset.resource, current);
     if (b.id === 'docker-pick') return showPicker(true);
     if (b.id === 'docker-compare') {
       if (comparison) {

@@ -61,7 +61,8 @@ import { minimizeDocument, documentBusy, showPending } from './document.js';
 import { showTransfers, paintTransfers, hasTransfers } from './transfers.js';
 import { fileAction } from './files.js';
 import { syncWorkspace, dismissPanel, workspaceAction } from './workspace.js';
-const nameOf = (p) => p?.dev?.name || (p?.wsl ? 'WSL' : windows() ? 'PowerShell' : '本地终端');
+const nameOf = (p) =>
+  p?.resource?.name || p?.dev?.name || (p?.wsl ? 'WSL' : windows() ? 'PowerShell' : '本地终端');
 async function initFrame() {
   if (!['windows', 'macos'].includes(app.platform)) return;
   if (!(await invoke('frame', { action: 'init' }))) return;
@@ -104,7 +105,12 @@ export function renderBar() {
         p = tab.active;
       const others = app.tabs.filter((t) => t !== tab && !t.pinned);
       actionMenu($('[data-act=tab]', el), [
-        ['copy-tab', '复制当前终端', 'Copy', () => newTab(p.dev, '', p.wsl, { tmux: p.tmux })],
+        [
+          'copy-tab',
+          '复制当前终端',
+          'Copy',
+          () => newTab(p.dev, '', p.wsl, { tmux: p.tmux, resource: p.resource }),
+        ],
         [
           'pin-tab',
           tab.pinned ? '取消固定' : '固定标签',
@@ -212,7 +218,7 @@ export function renderStatus() {
   renderRail();
   $('#status').innerHTML = `${
     p
-      ? `<span>${icon('Terminal', 13)}${p.ready ? (p.dev ? 'SSH' : nameOf(p)) : p.state === 'offline' ? '已断开' : '正在连接'}</span><span>${p.term.cols} × ${p.term.rows}</span><span>UTF-8</span>${btn('complete', 'ListFilter', '命令补全 Alt /', '补全', 'text')}`
+      ? `<span>${icon('Terminal', 13)}${p.ready ? (p.dev ? 'SSH' : esc(nameOf(p))) : p.state === 'offline' ? '已断开' : '正在连接'}</span><span>${p.term.cols} × ${p.term.rows}</span><span>UTF-8</span>${btn('complete', 'ListFilter', '命令补全 Alt /', '补全', 'text')}`
       : `<span class="version">TernTTY ${app.version}</span><span>${locale() === 'en' ? app.devices.length + ' hosts · ' + live + ' active' : app.devices.length + ' 台设备 · ' + live + ' 个活跃会话'}</span>`
   }
     <span id="widgets" hidden></span><i class="push"></i>${btn('notices', 'History', '通知中心')}${btn('palette', 'Command', '命令面板 Ctrl Shift P')}${btn('transfers', 'FolderSync', '传输任务')}<button id="update-hint" hidden></button><button data-act="security"><i class="dot ${app.enabled && !app.error ? 'live' : ''}"></i>MCP ${app.error ? '异常' : app.enabled ? t('运行中') : t('暂停')}</button>

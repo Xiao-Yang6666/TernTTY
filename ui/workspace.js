@@ -15,7 +15,7 @@ import {
   run,
   address,
 } from './common.js';
-import { active, panes, selectTab } from './sessions.js';
+import { active, panes, selectTab, newTab } from './sessions.js';
 import { applyDock } from './commands.js';
 import { dockerPanel } from './docker.js';
 import { save } from './appearance.js';
@@ -28,6 +28,7 @@ export const sameTarget = (a, b) =>
   ['host', 'user', 'port', 'auth', 'key', 'jump'].every((k) => a[k] === b[k]);
 export function focusExisting(key, dev) {
   const match = (p) =>
+    !p.resource &&
     !p.closed &&
     p.state !== 'offline' &&
     (dev ? sameTarget(dev, p.dev) : !p.dev && p.wsl === (key === '@wsl'));
@@ -209,7 +210,42 @@ export function showDocker(tool, p) {
       id: p.id,
       access: device(p.dev.id).access,
     };
+    const dirs = new Map(),
+      parent = p.id;
     p.docker.onAttach = dockerPanel(root, {
+      workspace: (kind, c) => {
+        if (active() !== p || p.id !== parent || !p.ready) return toast('请重新连接设备', true);
+        const target = { plugin: tool.id, revision: tool.revision, parent, id: c.id };
+        const name = 'Docker · ' + c.name + ' @ ' + p.dev.name;
+        if (kind === 'terminal') {
+          const existing = panes().find(
+            (x) =>
+              x.resource?.target.parent === parent &&
+              x.resource.target.id === c.id &&
+              x.resource.target.revision === tool.revision &&
+              x.resource.target.plugin === tool.id &&
+              x.state !== 'offline',
+          );
+          if (existing) {
+            existing.tab.active = existing;
+            return selectTab(existing.tab);
+          }
+          return newTab(null, '', false, { resource: { target, name, host: p.dev } });
+        }
+        if (!dirs.has(c.id))
+          dirs.set(c.id, {
+            ...p.dev,
+            access: device(p.dev.id).access,
+            id: [parent, tool.id, tool.revision, c.id].join(':'),
+            name,
+            hostDevice: p.dev,
+            resource: target,
+            back: () => showDocker(tool, p),
+          });
+        const virtual = dirs.get(c.id);
+        p.panel = 'docker';
+        return run(() => openFiles(virtual, virtual.files?.path || '/'));
+      },
       tool,
       id: p.id,
       name: p.dev.name,
@@ -358,7 +394,13 @@ export function syncWorkspace() {
     updateDock();
     el.innerHTML = p
       ? '<span class="where">' +
-        (p.wsl ? 'WSL' : app.platform && app.platform !== 'windows' ? '本地终端' : 'PowerShell') +
+        (p.resource
+          ? esc(p.resource.name)
+          : p.wsl
+            ? 'WSL'
+            : app.platform && app.platform !== 'windows'
+              ? '本地终端'
+              : 'PowerShell') +
         '</span><div class="push">' +
         tools +
         '</div>'
@@ -392,7 +434,9 @@ export function syncWorkspace() {
   if (valid && !app.drawer && p.panel === undefined && app.prefs.autoFiles === true) {
     p.panel = 'files';
     run(() => openFiles(remote));
-  } else if (valid && !app.drawer && p.panel === 'tunnels') showTunnels(p);
+  } else if (valid && !app.drawer && p.panel === 'docker' && docker && changed)
+    showDocker(docker, p);
+  else if (valid && !app.drawer && p.panel === 'tunnels') showTunnels(p);
 }
 export function dismissPanel() {
   if (app.page === 'term' && active() && ['files', 'tunnels', 'docker'].includes(app.drawer))
@@ -467,7 +511,7 @@ export async function workspaceAction(action, target) {
   }
   if (
     (action === 'tunnels' && app.drawer === 'tunnels') ||
-    (action === 'files' && app.drawer === 'files')
+    (action === 'files' && app.drawer === 'files' && !$('.resource-bar'))
   ) {
     dismissPanel();
     return;

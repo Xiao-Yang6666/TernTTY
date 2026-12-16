@@ -26,6 +26,7 @@ const settings = () => ({
   grid: localStorage.getItem('file-grid') === '1',
 });
 export function fileState(dev) {
+  if (dev.resource) return (dev.files ??= { ...settings(), history: [], index: -1 });
   const pane = app.current?.active;
   if (!pane || pane.dev?.id !== dev.id) return { ...settings(), history: [], index: -1 };
   return (pane.files ??= { ...settings(), history: [], index: -1 });
@@ -318,6 +319,9 @@ export function setupFiles(ctx) {
     queue(local, batch);
   }
   function queue(upload, batch) {
+    if (upload && ctx.readonly) throw Error('容器目录只读');
+    if (ctx.dev.resource && batch.some((e) => e.folder))
+      throw Error('容器支持多选文件传输，请先打开目录');
     check();
     if (!batch.length) return;
     const initial = seq;

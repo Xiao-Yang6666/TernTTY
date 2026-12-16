@@ -54,22 +54,24 @@ export function saveSpace() {
       if (spaces().some((x) => x.name === name)) throw Error('已有同名工作空间，请换个名称');
       const desk = $('#desk'),
         box = $('#dock-stack');
-      const tabs = app.tabs.map((t) => ({
-        direction: t.direction,
-        title: t.title,
-        pinned: t.pinned,
-        selected: t === app.current,
-        active: t.panes.indexOf(t.active),
-        panes: t.panes.map((p) => ({
-          id: p.dev?.id || (p.wsl ? '@wsl' : ''),
-          tmux: p.tmux,
-          path: p.files?.path,
-          split: p.files?.split,
-          grid: p.files?.grid,
-          panel: p.panel,
-          docker: p.docker?.onAttach.snapshot?.() || p.restoreDocker,
-        })),
-      }));
+      const tabs = app.tabs
+        .filter((t) => !t.panes.some((p) => p.resource))
+        .map((t) => ({
+          direction: t.direction,
+          title: t.title,
+          pinned: t.pinned,
+          selected: t === app.current,
+          active: t.panes.indexOf(t.active),
+          panes: t.panes.map((p) => ({
+            id: p.dev?.id || (p.wsl ? '@wsl' : ''),
+            tmux: p.tmux,
+            path: p.files?.path,
+            split: p.files?.split,
+            grid: p.files?.grid,
+            panel: p.panel,
+            docker: p.docker?.onAttach.snapshot?.() || p.restoreDocker,
+          })),
+        }));
       const size = ['--dock-width', '--dock-height'].map((k) => desk.style.getPropertyValue(k));
       await store([
         {
@@ -102,6 +104,7 @@ export async function restoreTabs(tabs, named = false) {
           x.panes.length === items.length &&
           x.panes.every(
             (p, i) =>
+              !p.resource &&
               p.state !== 'offline' &&
               (p.dev?.id || (p.wsl ? '@wsl' : '')) === items[i].id &&
               !!items[i].tmux === p.tmux,
@@ -230,7 +233,11 @@ export function palette(mode = '') {
     for (const t of app.tabs)
       add(
         'tab:' + t.id,
-        '切换到 ' + (t.title || t.active.dev?.name || (t.active.wsl ? 'WSL' : '本地终端')),
+        '切换到 ' +
+          (t.title ||
+            t.active.resource?.name ||
+            t.active.dev?.name ||
+            (t.active.wsl ? 'WSL' : '本地终端')),
         'PanelsTopLeft',
         () => selectTab(t),
       );

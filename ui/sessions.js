@@ -18,15 +18,17 @@ export function saveLayout() {
   run(() =>
     call(
       'layout',
-      app.tabs.map((tab) => ({
-        ids: tab.panes.map((p) => p.dev?.id || (p.wsl ? '@wsl' : '')),
-        direction: tab.direction,
-        title: tab.title,
-        pinned: tab.pinned,
-        tmux: tab.panes.map((p) => p.tmux),
-        active: tab.panes.indexOf(tab.active),
-        selected: tab === app.current,
-      })),
+      app.tabs
+        .filter((tab) => !tab.panes.some((p) => p.resource))
+        .map((tab) => ({
+          ids: tab.panes.map((p) => p.dev?.id || (p.wsl ? '@wsl' : '')),
+          direction: tab.direction,
+          title: tab.title,
+          pinned: tab.pinned,
+          tmux: tab.panes.map((p) => p.tmux),
+          active: tab.panes.indexOf(tab.active),
+          selected: tab === app.current,
+        })),
     ),
   );
 }
@@ -70,13 +72,16 @@ export async function detach(p) {
       channel.postMessage({
         init: terminalOptions(device(p.dev?.id)),
         screen,
-        title: p.dev?.name || '本地终端',
+        title: p.resource?.name || p.dev?.name || '本地终端',
       });
       view.live = true;
     } else if (data.leave) unmirror(p);
     else if (data.input) write(p, data.input);
     else if (data.paste) {
-      if (/[\r\n]/.test(data.paste) && device(p.dev?.id)?.environment === 'prod')
+      if (
+        /[\r\n]/.test(data.paste) &&
+        device(p.resource?.host.id || p.dev?.id)?.environment === 'prod'
+      )
         run(() => invoke('frame', { action: 'show' }));
       p.paste(data.paste);
     } else if (data.cols > 0 && data.cols <= 1000 && data.rows > 0 && data.rows <= 500)
@@ -228,6 +233,7 @@ function markReady(pane) {
   renderStatus();
   refreshHome();
   syncWorkspace();
+  if (pane.resource) return;
   run(async () => {
     app.recent = await call('remember', { id: pane.dev?.id || (pane.wsl ? '@wsl' : '@local') });
     refreshHome();
@@ -299,12 +305,18 @@ async function connect(pane) {
   $('.reopen', pane.el).hidden = true;
   refit(pane);
   try {
-    const id = await invoke('open_session', {
-      device: pane.dev?.id || (pane.wsl ? '@wsl' : ''),
-      size: [pane.term.cols, pane.term.rows],
-      tmux: pane.tmux,
-      output,
-    });
+    const id = pane.resource
+      ? await invoke('resource_terminal', {
+          target: pane.resource.target,
+          size: [pane.term.cols, pane.term.rows],
+          output,
+        })
+      : await invoke('open_session', {
+          device: pane.dev?.id || (pane.wsl ? '@wsl' : ''),
+          size: [pane.term.cols, pane.term.rows],
+          tmux: pane.tmux,
+          output,
+        });
     if (pane.closed) {
       await invoke('close_session', { id });
       return;
@@ -346,6 +358,9 @@ export function openTarget(dev, key = '') {
 }
 export function newTab(dev, direction = '', wsl = false, options = {}) {
   let tab = direction && app.page === 'term' ? app.current : null;
+  if (tab?.active?.resource && !dev && !wsl)
+    options = { ...options, resource: tab.active.resource };
+  if (tab && !!tab.active?.resource !== !!options.resource) tab = null;
   if (tab?.panes.length >= 4) {
     toast('每组最多四个分屏');
     return;
@@ -361,7 +376,7 @@ export function newTab(dev, direction = '', wsl = false, options = {}) {
   tab.el.style.flexDirection = tab.direction;
   const el = document.createElement('div');
   el.className = 'pane';
-  el.innerHTML = `<div class="pane-top"><span>${esc(dev?.name || (wsl ? 'WSL' : app.platform && app.platform !== 'windows' ? '本地终端' : 'PowerShell'))}</span>${btn('remove-pane', 'X', '关闭分屏')}</div><div class="console"></div>
+  el.innerHTML = `<div class="pane-top"><span>${esc(options.resource?.name || dev?.name || (wsl ? 'WSL' : app.platform && app.platform !== 'windows' ? '本地终端' : 'PowerShell'))}</span>${btn('remove-pane', 'X', '关闭分屏')}</div><div class="console"></div>
    <div class="find" hidden><input placeholder="搜索终端">${btn('prev-hit', 'ArrowUp', '上一个')}${btn('next-hit', 'ArrowDown', '下一个')}${btn('hide-find', 'X', '关闭搜索')}</div>
    <div class="reopen" hidden><small class="reason"></small><div class="retry-state line" hidden><span></span>${btn('stop-retry', null, '取消重连', '取消')}</div>${btn('reconnect', 'RotateCw', '重新连接', '重新连接')}</div>`;
   tab.el.append(el);
@@ -381,6 +396,7 @@ export function newTab(dev, direction = '', wsl = false, options = {}) {
     search,
     dev,
     wsl,
+    resource: options.resource,
     tmux: !!dev && !!options.tmux,
     attempts: 0,
     tunnels: new Map(),
@@ -417,12 +433,16 @@ export function newTab(dev, direction = '', wsl = false, options = {}) {
       }
     };
     if (
-      (device(pane.dev?.id)?.environment ?? pane.dev?.environment) === 'prod' &&
+      (device(pane.resource?.host.id || pane.dev?.id)?.environment ?? pane.dev?.environment) ===
+        'prod' &&
       /[\r\n]/.test(text)
     ) {
       return confirmAction(
         '生产环境 · 确认粘贴',
-        pane.dev.name + ' · ' + text.split(/\r\n?|\n/).length + ' 行，换行可能立即执行命令。',
+        (pane.resource?.name || pane.dev.name) +
+          ' · ' +
+          text.split(/\r\n?|\n/).length +
+          ' 行，换行可能立即执行命令。',
         apply,
       );
     }

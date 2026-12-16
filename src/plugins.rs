@@ -21,6 +21,8 @@ use wasmi::{Config, EnforcedLimits, Engine, Linker, Module, StoreLimitsBuilder};
 pub mod live;
 #[path = "plugin_mcp.rs"]
 pub mod mcp_tools;
+#[path = "resources.rs"]
+pub mod resources;
 
 pub const MAX_BYTES: usize = 1100 * 1024;
 const PREFIX: &str = "tool:";
@@ -56,6 +58,8 @@ struct Manifest {
     capability: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     presentation: Option<Presentation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace: Option<resources::Capabilities>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mcp: Vec<mcp_tools::Declaration>,
 }
@@ -133,6 +137,19 @@ impl Package {
                 && label(&m.author, 42)
                 && label(&m.description, 160),
             "插件描述格式无效"
+        );
+        if let Some(w) = &m.workspace {
+            ensure!(
+                m.capability == DOCKER
+                    && matches!(m.presentation, Some(Presentation::Panel))
+                    && (w.files || w.terminal),
+                "无效的工作区声明"
+            );
+        }
+        ensure!(
+            m.workspace.as_ref().is_some_and(|w| w.files)
+                || !m.mcp.iter().any(mcp_tools::Declaration::file),
+            "未声明文件能力"
         );
         mcp_tools::validate(&m.capability, &m.mcp)?;
         valid_version(&m.version)?;
@@ -260,6 +277,8 @@ struct Installed {
     scopes: HashMap<String, String>,
     #[serde(default)]
     mcp_scopes: HashSet<String>,
+    #[serde(default)]
+    terminal_scopes: HashSet<String>,
     revision: String,
 }
 fn binding(dev: &Device) -> String {
@@ -320,6 +339,14 @@ pub fn list(db: &Store) -> Result<Vec<Value>> {
                     .filter(|id| item.mcp_scopes.contains(**id))
                     .collect::<Vec<_>>()
             );
+            info["terminalScopes"] = json!(
+                ids.iter()
+                    .filter(|id| item.terminal_scopes.contains(**id)
+                        && db
+                            .device(id)
+                            .is_ok_and(|(d, _)| d.access == crate::store::Access::All))
+                    .collect::<Vec<_>>()
+            );
             info["scopes"] = json!(ids);
             info["revision"] = json!(item.revision);
             Ok(info)
@@ -346,6 +373,8 @@ pub struct Change {
     scopes: Vec<String>,
     #[serde(default, rename = "mcpScopes")]
     mcp_scopes: HashSet<String>,
+    #[serde(default, rename = "terminalScopes")]
+    terminal_scopes: HashSet<String>,
 }
 fn change(db: &Store, c: Change, package: Option<Package>) -> Result<Vec<Value>> {
     let key = format!("{PREFIX}{}", c.id);
@@ -371,6 +400,7 @@ fn change(db: &Store, c: Change, package: Option<Package>) -> Result<Vec<Value>>
                     text: c.text.context("缺少插件包")?,
                     enabled: true,
                     scopes: grants(db, &pkg.meta.capability, &c.scopes)?,
+                    terminal_scopes: HashSet::new(),
                     mcp_scopes: HashSet::new(),
                     revision: uid(),
                 }
@@ -405,6 +435,24 @@ fn change(db: &Store, c: Change, package: Option<Package>) -> Result<Vec<Value>>
                 );
             }
         }
+        if !c.terminal_scopes.is_empty() {
+            ensure!(
+                item.enabled
+                    && Package::parse(&item.text)?
+                        .meta
+                        .workspace
+                        .is_some_and(|w| w.terminal),
+                "插件未声明容器终端"
+            );
+            for id in &c.terminal_scopes {
+                ensure!(
+                    item.scopes.contains_key(id)
+                        && db.device(id)?.0.access == crate::store::Access::All,
+                    "容器终端需要设备全部权限"
+                );
+            }
+        }
+        item.terminal_scopes = c.terminal_scopes;
         item.mcp_scopes = c.mcp_scopes;
         db.put(&key, &serde_json::to_string(&item)?)?;
         if !item.mcp_scopes.is_empty() {
@@ -882,6 +930,7 @@ mod tests {
         let before = change(
             &db,
             Change {
+                terminal_scopes: HashSet::new(),
                 mcp_scopes: HashSet::new(),
                 op: "install".into(),
                 id: id.into(),
@@ -895,6 +944,7 @@ mod tests {
         let after = change(
             &db,
             Change {
+                terminal_scopes: HashSet::new(),
                 mcp_scopes: HashSet::new(),
                 op: "install".into(),
                 id: id.into(),
@@ -951,6 +1001,7 @@ mod tests {
         let rows = change(
             &db,
             Change {
+                terminal_scopes: HashSet::new(),
                 mcp_scopes: HashSet::new(),
                 op: "install".into(),
                 id: "tern.docker".into(),
@@ -1051,6 +1102,7 @@ mod tests {
         let items = change(
             &db,
             Change {
+                terminal_scopes: HashSet::new(),
                 mcp_scopes: HashSet::new(),
                 op: "install".into(),
                 id: id.clone(),
@@ -1068,6 +1120,7 @@ mod tests {
         change(
             &db,
             Change {
+                terminal_scopes: HashSet::new(),
                 mcp_scopes: HashSet::new(),
                 op: "disable".into(),
                 id: id.clone(),
@@ -1081,6 +1134,7 @@ mod tests {
         change(
             &db,
             Change {
+                terminal_scopes: HashSet::new(),
                 mcp_scopes: HashSet::new(),
                 op: "remove".into(),
                 id,

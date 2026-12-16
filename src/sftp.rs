@@ -646,7 +646,9 @@ impl Sftp {
                 self.check_components(parent(path)?, DIR).await?;
                 self.change("mkdir", path, "").await
             }
-            Action::Exec { .. } | Action::DockerQuery { .. } => bail!("错误的 SFTP 操作"),
+            Action::ContainerFile { .. } | Action::Exec { .. } | Action::DockerQuery { .. } => {
+                bail!("错误的 SFTP 操作")
+            }
         }
     }
 }

@@ -191,6 +191,16 @@ pub fn start(
         }
         cmd
     };
+    start_command(device, cmd, [cols, rows], output, done)
+}
+
+pub fn start_command(
+    device: Option<(Device, String)>,
+    cmd: Command,
+    [cols, rows]: [u16; 2],
+    output: Channel<Response>,
+    done: impl FnOnce(i32) + Send + 'static,
+) -> Result<Session> {
     let (input, mut writer) = pipe()?;
     let (mut reader, output_pipe) = pipe()?;
     let mut handle = 0;

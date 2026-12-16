@@ -60,7 +60,9 @@ const local = [
 export function attachCompletion(pane, send) {
   const { term, el } = pane;
   const templates =
-    pane.dev || pane.wsl || (app.platform && app.platform !== 'windows') ? remote : local;
+    pane.resource || pane.dev || pane.wsl || (app.platform && app.platform !== 'windows')
+      ? remote
+      : local;
   const list = document.createElement('div');
   list.className = 'suggestions';
   list.hidden = true;
@@ -94,7 +96,7 @@ export function attachCompletion(pane, send) {
     if (!manual && prefix.trim().length < 2) return;
     const custom =
       app.prefs[
-        pane.dev || pane.wsl || (app.platform && app.platform !== 'windows')
+        pane.resource || pane.dev || pane.wsl || (app.platform && app.platform !== 'windows')
           ? 'shell'
           : 'powershell'
       ] || [];

@@ -22,6 +22,12 @@ import {
 let current;
 const cache = new Map();
 const locations = new Map();
+export const remoteTarget = (dev) => ({
+  device: dev.hostDevice?.id || dev.id,
+  resource: dev.resource,
+});
+export const validTarget = (dev) =>
+  sameTarget(dev.hostDevice || dev, device(remoteTarget(dev).device));
 export const currentDirectory = (id) => locations.get(id);
 const keyFor = (dev, path) =>
   [dev.id, dev.host, dev.port, dev.user, dev.auth, dev.key, dev.jump, path].join('\0');
@@ -55,7 +61,7 @@ async function request(ctx, op, path, options = {}) {
   };
   if (['create', 'write', 'upload', 'rename', 'delete', 'mkdir', 'rmdir', 'chmod'].includes(op))
     invalidate(ctx.dev);
-  return invoke('files', { request: { device: ctx.dev.id, op, path, ...options }, progress });
+  return invoke('files', { request: { ...remoteTarget(ctx.dev), op, path, ...options }, progress });
 }
 export function refreshDirectory(dev, path, upload, state) {
   if (upload) invalidate(dev);
@@ -142,8 +148,8 @@ export async function openFiles(
 ) {
   if (!dev) return;
   const previous = visible(current) && current?.dev.id === dev.id ? current : null;
-  const cached = cache.get(keyFor(dev, path));
-  const fallback = cached || previous?.snapshot;
+  const cached = !dev.resource && cache.get(keyFor(dev, path));
+  const fallback = !dev.resource && (cached || previous?.snapshot);
   const ctx = {
     dev,
     state: fileState(dev),
@@ -166,6 +172,15 @@ export async function openFiles(
   current = ctx;
   $('#file-filter').value = query;
   setupFiles(ctx);
+  if (dev.resource) {
+    ctx.readonly = true;
+    $('.files-area').classList.add('container-files', 'readonly');
+    $('.files-area').insertAdjacentHTML(
+      'afterbegin',
+      `<div class="resource-bar">${btn('fs-docker', 'ArrowLeft', '返回容器日志', 'Docker', 'text')}<strong>${esc(dev.name)}</strong><small>正在确认文件系统…</small></div>`,
+    );
+    $('.resource-bar button').onclick = () => dev.back();
+  }
   app.cancelPanel = () => cancel(ctx);
   const updatePath = () => {
     $('#path').value = ctx.path;
@@ -201,7 +216,7 @@ export async function openFiles(
   const status = $('#list-progress');
   const setLocked = (locked) => {
     for (const button of $$('[data-act=fs-mkdir],[data-act=fs-new],[data-act=fs-upload]'))
-      button.disabled = locked;
+      button.disabled = locked || !!ctx.readonly;
     $('.filelist').classList.toggle('stale', locked);
   };
   if (cached && !previous && performance.now() - cached.saved < 5_000) {
@@ -261,7 +276,7 @@ export async function openFiles(
   };
   try {
     const result = await invoke('files', {
-      request: { device: dev.id, op: 'list', path, ticket: ctx.ticket },
+      request: { ...remoteTarget(dev), op: 'list', path, ticket: ctx.ticket },
       progress,
     });
     if (chunks.length < result.count) {
@@ -275,8 +290,19 @@ export async function openFiles(
     ctx.path = ctx.displayPath = ctx.requested = result.path;
     ctx.list = chunks.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
     ctx.snapshot = { path: ctx.path, list: ctx.list, saved: performance.now() };
-    locations.set(dev.id, ctx.path);
-    cache.set(keyFor(dev, ctx.path), ctx.snapshot);
+    if (dev.resource) {
+      ctx.readonly = dev.access === 'read' || result.readonly;
+      $('.files-area').classList.toggle('readonly', !!ctx.readonly);
+      $('.resource-bar small').textContent =
+        (result.storage === 'layer'
+          ? '容器层 · 重建后会丢失'
+          : result.storage === 'tmpfs'
+            ? '临时挂载 · 停止后会丢失'
+            : '挂载 · ' + result.mount) + (ctx.readonly ? ' · 只读' : ' · 可写');
+    } else {
+      locations.set(dev.id, ctx.path);
+      cache.set(keyFor(dev, ctx.path), ctx.snapshot);
+    }
     while (cache.size > 12) cache.delete(cache.keys().next().value);
     updatePath();
     status.hidden = true;
@@ -337,9 +363,12 @@ export async function fileAction(action, target) {
   }
   if (action === 'fs-terminal') {
     closePanel();
-    openTarget(dev);
+    if (dev.resource) dev.back();
+    else openTarget(dev);
     return;
   }
+  if (action === 'fs-open' && dev.resource && entry?.link)
+    return toast('容器文件不支持打开符号链接', true);
   if (action === 'fs-open' && entry?.dir) {
     return openFiles(dev, source);
   }
@@ -382,38 +411,41 @@ export async function fileAction(action, target) {
         : item('download', '下载', 'Download', () => fileAction('fs-download', target)),
       !entry.dir &&
         item('edit-file', '查看与编辑', 'FileText', () => fileAction('fs-open', target)),
-      item('rename', '重命名', 'Pencil', () =>
-        dialog(
-          '重命名',
-          field('名称', 'name', entry.name, '', 'text', true),
-          '重命名',
-          async (form) => {
-            const name = valid(form.get('name'));
-            if (name === entry.name) return;
-            await request(ctx, 'rename', source, { to: pathJoin(path, name) });
-            refresh();
-          },
+      !ctx.readonly &&
+        item('rename', '重命名', 'Pencil', () =>
+          dialog(
+            '重命名',
+            field('名称', 'name', entry.name, '', 'text', true),
+            '重命名',
+            async (form) => {
+              const name = valid(form.get('name'));
+              if (name === entry.name) return;
+              await request(ctx, 'rename', source, { to: pathJoin(path, name) });
+              refresh();
+            },
+          ),
         ),
-      ),
-      item('mode', '修改权限', 'ShieldCheck', () =>
-        dialog(
-          '修改权限 · ' + entry.name,
-          field('文件权限', 'mode', entry.mode),
-          '应用',
-          async (form) => {
-            const to = form.get('mode');
-            if (to === entry.mode) return;
-            await request(ctx, 'chmod', source, { to });
-            refresh();
-          },
+      !dev.resource &&
+        item('mode', '修改权限', 'ShieldCheck', () =>
+          dialog(
+            '修改权限 · ' + entry.name,
+            field('文件权限', 'mode', entry.mode),
+            '应用',
+            async (form) => {
+              const to = form.get('mode');
+              if (to === entry.mode) return;
+              await request(ctx, 'chmod', source, { to });
+              refresh();
+            },
+          ),
         ),
-      ),
-      item('remove', entry.dir ? '删除空目录' : '删除文件', 'Trash2', () =>
-        confirmAction('确认删除', dev.name + ' · ' + source, async () => {
-          await request(ctx, entry.dir ? 'rmdir' : 'delete', source);
-          refresh();
-        }),
-      ),
+      !ctx.readonly &&
+        item('remove', entry.dir ? '删除空目录' : '删除文件', 'Trash2', () =>
+          confirmAction('确认删除', dev.name + ' · ' + source, async () => {
+            await request(ctx, entry.dir ? 'rmdir' : 'delete', source);
+            refresh();
+          }),
+        ),
     ]);
   }
   if (ctx.loading || !$('#list-progress').hidden) {
@@ -445,10 +477,10 @@ export async function fileAction(action, target) {
       return openDocument({
         dev,
         path: source,
-        entry,
+        entry: { ...entry, readonly: ctx.readonly },
         read: () => request(ctx, 'read', source),
         write: (content, expected) => {
-          if (!sameTarget(dev, device(dev.id))) throw Error('设备连接已更改，请重新打开文件');
+          if (!validTarget(dev)) throw Error('设备连接已更改，请重新打开文件');
           return request(ctx, 'write', source, { content, expected });
         },
         refresh: () => {

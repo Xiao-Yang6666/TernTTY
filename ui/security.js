@@ -231,7 +231,7 @@ export function queuePanel() {
         (item) => `<section class="approval" data-id="${item.id}">
       <div class="line">${icon('Bot')}<strong>MCP</strong><small class="push" data-expiry="${item.expires}"></small></div>
       <h3>${esc(item.device)}</h3><small>${esc(item.host)} · ${access[item.access]} · ${modes[item.mode]}</small>
-      <pre>${esc(item.summary)}</pre>${item.action.kind === 'write' ? `<pre>${esc(item.action.content)}</pre>` : ''}
+      <pre>${esc(item.summary)}</pre>${(item.action.action || item.action).kind === 'write' ? `<pre>${esc((item.action.action || item.action).content)}</pre>` : ''}
       <p>${esc(item.reason)}</p><div class="line">${btn('reject', 'X', '拒绝', '拒绝')}${btn('approve', 'Check', '批准一次', '批准一次', 'primary')}</div>
     </section>`,
       )

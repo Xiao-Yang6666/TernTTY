@@ -1,3 +1,38 @@
+.resource-bar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 3px 10px;
+  background: var(--soft);
+  font-size: 12px;
+}
+.resource-bar strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.resource-bar small {
+  margin-left: auto;
+  color: var(--muted);
+}
+.container-files
+  :is(
+    [data-act='fs-shell'],
+    [data-act='fs-star'],
+    [data-act='fs-get-dir'],
+    [data-act='fs-send-dir']
+  ),
+.container-files.readonly
+  :is(
+    [data-act='fs-new'],
+    [data-act='fs-mkdir'],
+    [data-act='fs-upload'],
+    [data-act='fs-send'],
+    #send-local,
+    .local-list .pick
+  ) {
+  display: none;
+}
 .files-area,
 .file-pane {
   display: flex;

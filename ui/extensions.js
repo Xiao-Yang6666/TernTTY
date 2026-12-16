@@ -84,7 +84,7 @@ export async function importPack(themeOnly = false) {
   if (themeOnly && pack.kind !== 'theme') throw Error('请在设置的插件页导入功能插件或组件');
   install(pack);
 }
-async function change(p, op, scopes = [], mcpScopes = []) {
+async function change(p, op, scopes = [], mcpScopes = [], terminalScopes = []) {
   const old = findTool(p.id);
   app.tools = await invoke('plugin_manage', {
     changeSet: {
@@ -94,6 +94,7 @@ async function change(p, op, scopes = [], mcpScopes = []) {
       text: op === 'install' ? p.text : null,
       scopes,
       mcpScopes,
+      terminalScopes,
     },
   });
   resetTools();
@@ -115,6 +116,7 @@ function permission(p, installing) {
   const targetRow = (d) => {
     const available = ['read', 'write', 'all'].includes(d.access);
     return `<div class="plugin-device">${scope(d.id, d.name + ' · ' + d.host)}
+     ${p.workspace?.terminal ? `<label class="check" title="需要全部权限，打开时仍需确认"><input type="checkbox" name="terminalScope" value="${esc(d.id)}" ${d.access === 'all' ? '' : 'data-off'} ${d.access === 'all' && !installing && old?.terminalScopes?.includes(d.id) ? 'checked' : ''}>容器终端</label>` : ''}
      ${exposes ? `<label class="check" title="${available ? '先勾选左侧设备，再允许智能体调用' : '请先在设备权限中开启 MCP'}"><input type="checkbox" name="mcpScope" value="${esc(d.id)}" ${available ? '' : 'data-off'} ${available && !installing && old?.mcpScopes?.includes(d.id) ? 'checked' : ''}>${available ? '开放 MCP' : 'MCP 已关闭'}</label>` : ''}</div>`;
   };
   const title = installing ? (old ? '更新插件' : '安装插件') : '管理权限';
@@ -123,6 +125,7 @@ function permission(p, installing) {
     `<div class="plugin-title">${icon('ShieldCheck', 22)}<div><h3>${esc(p.name)} · v${esc(p.version)}</h3><small>${esc(p.id)} · ${p.official ? '发行版签名' : '社区自签名'} · ${esc(p.author)}</small></div></div>
  <p>${esc(p.description)}</p>
  <div class="permission-box"><strong>${labels[p.capability]}</strong><p>${rights[p.capability]}</p>
+ ${p.workspace ? '<p>容器文件按设备级别开放。交互终端需单独勾选，只能在桌面使用。</p>' : ''}
  <small>运行于 WebAssembly 沙箱，不授予网络、任意命令或凭据访问。</small></div>
  ${
    count
@@ -130,7 +133,7 @@ function permission(p, installing) {
      : `<div><strong>授权目标</strong><div class="plugin-scope">
  ${p.capability === 'events.read' ? (app.platform === 'macos' ? '' : scope('local', app.platform === 'linux' ? '本机 · Linux' : '本机 · Windows')) : ''}
  ${app.devices.map(targetRow).join('') || '<small>尚未添加 SSH 设备</small>'}</div>
- ${exposes ? `<div class="mcp-notice"><strong>智能体工具 · 只读</strong><p>${mcpNames.map(esc).join(' · ')}</p><small>默认仅桌面使用。开放后，接入 MCP 的智能体可按设备策略查询容器和日志。日志可能含敏感信息。独立工具授权不会更改内置命令权限。</small></div>` : ''}
+ ${exposes ? `<div class="mcp-notice"><strong>智能体工具 · 遵循设备权限</strong><p>${mcpNames.map(esc).join(' · ')}</p><small>默认仅桌面使用。开放后，接入 MCP 的智能体按设备权限调用声明的工具，可包含文件写入与服务变更。请核对文件根目录及审批策略。独立工具授权不会更改内置命令权限。</small></div>` : ''}
  <small>不勾选则保持停用。更改授权或更新会停止已有的定时任务。</small></div>`
  }
  ${p.official ? '' : '<p class="danger">社区签名只验证包与密钥对应，首次安装请通过可信渠道核对指纹。</p>'}
@@ -142,19 +145,18 @@ function permission(p, installing) {
         installing ? 'install' : 'enable',
         form.getAll('scope'),
         form.getAll('mcpScope'),
+        form.getAll('terminalScope'),
       );
-      toast(
-        findTool(p.id)?.enabled ? '插件已启用，可从左侧插件栏打开' : '插件已停用，可在已安装中授权',
-      );
+      toast(findTool(p.id)?.enabled ? '插件已启用' : '插件已停用，可在已安装中授权');
     },
   );
   for (const row of $$('#modal .plugin-device')) {
-    const scope = $('[name=scope]', row),
-      mcp = $('[name=mcpScope]', row);
-    if (!mcp) continue;
+    const scope = $('[name=scope]', row);
     scope.onchange = () => {
-      mcp.disabled = !scope.checked || mcp.hasAttribute('data-off');
-      if (mcp.disabled) mcp.checked = false;
+      for (const option of $$('[name=mcpScope],[name=terminalScope]', row)) {
+        option.disabled = !scope.checked || option.hasAttribute('data-off');
+        if (option.disabled) option.checked = false;
+      }
     };
     scope.onchange();
   }
@@ -487,7 +489,7 @@ export function extensionsPage() {
      ? `<section class="plugin-help"><h3>贡献插件</h3>
  <p>主题与组件使用 JSON，功能插件使用签名的 WebAssembly 包。示例与 SDK 见 GitHub 仓库 Xiao-Yang6666/TernTTY-Plugins。</p>
  <strong>01　制作外观包</strong><p>在外观页导出配色，修改 ID 和色值，从文件导入预览。状态栏组件可参考 extensions/utc.json。</p>
- <strong>02　开发功能插件</strong><p>复制 plugins/overview 示例，用 Rust SDK 接收结构化数据并返回视图。支持会话数量、日志事件、容器概览和 ClamAV 检查。清单填写 presentation 为 window 可默认独立打开。可通过 mcp 字段注册只读容器工具，需用户逐台授权。</p>
+ <strong>02　开发功能插件</strong><p>复制 plugins/overview 示例，用 Rust SDK 接收结构化数据并返回视图。支持会话数量、日志事件、容器概览和 ClamAV 检查。清单填写 presentation 为 window 可默认独立打开。可通过 workspace 和 mcp 字段声明容器工作区与工具，需用户逐台授权。</p>
  <strong>03　分发与更新</strong><p>使用 pack.mjs 签名并生成索引。可分享单个文件或公开 GitHub 仓库地址。升级需要相同签名密钥和更高的版本号。</p>
  <strong>运行记录</strong><p>在设置的操作记录中查看插件执行与权限变更。运行失败的具体原因显示在插件面板。</p></section>`
      : `<div class="line"><input id="plugin-filter" placeholder="搜索插件、主题和组件" aria-label="搜索插件" value="${esc(query)}">${page === 'discover' ? `<button class="btn" id="plugin-source">${icon('FolderOpen', 15)}插件源</button>` : ''}<button class="icon" id="plugin-refresh" title="检查插件更新" aria-label="检查插件更新">${icon('RefreshCw')}</button></div>

@@ -18,7 +18,7 @@ pub enum Operation {
     Stop { id: String },
     Restart { id: String },
 }
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     id.len() == 64 && id.bytes().all(|c| c.is_ascii_hexdigit())
 }
 impl Operation {

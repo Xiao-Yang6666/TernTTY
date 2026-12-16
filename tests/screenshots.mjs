@@ -48,7 +48,7 @@ try {
         name,
         host: name.split(' ')[0].toLowerCase() + '.example.org',
         favorite: i === 0,
-        access: i === 0 ? 'write' : 'off',
+        access: i === 0 ? 'all' : 'off',
       })),
     ];
     const recent = devices.map((d, i) => ({
@@ -79,7 +79,9 @@ try {
     const docker = {
       kind: 'tool',
       official: true,
-      version: '1.2.0',
+      version: '1.2.1',
+      workspace: { provider: 'docker', files: true, terminal: true },
+      terminalScopes: ['demo0'],
       action: '打开容器',
       mcp: [
         { name: 'list', operation: 'docker.list' },
@@ -171,7 +173,7 @@ try {
               recent,
               enabled: true,
               folders: [],
-              version: '0.7.0',
+              version: '0.6.6',
               prefs: { autoReconnect: true, font: 16, typeface: 'Consolas' },
               tools: [
                 docker,
@@ -319,6 +321,11 @@ try {
             };
           throw Error('已取消操作');
         }
+        if (cmd === 'resource_terminal') {
+          window.resourceTarget = args.target;
+          setTimeout(() => args.output.onmessage(new TextEncoder().encode('container # ')), 20);
+          return 'child-session';
+        }
         if (cmd === 'open_session') {
           window.openings.push({ id: args.device, tmux: args.tmux });
           if (window.authFailure) {
@@ -393,6 +400,14 @@ try {
             window.saved = r;
             if (r.expected !== 'old') throw Error('远端内容已更改，未覆盖');
             return { size: r.content.length, revision: 'new' };
+          }
+          if (r.resource) {
+            window.resourceFile = r;
+            args.progress.onmessage({
+              path: r.path,
+              entries: [{ name: 'config.yaml', size: 30, time: 0, mode: '644', regular: true }],
+            });
+            return { path: r.path, count: 1, storage: 'layer', readonly: false };
           }
           window.filesCalled++;
           window.listPath = r.path;
@@ -603,6 +618,12 @@ try {
   assert.equal(page.context().pages().length, 1);
   assert.equal(await page.locator('[data-container-op]').count(), 0);
   assert.equal(await page.locator('[data-container]').count(), 1);
+  assert.equal(await page.isDisabled('[data-resource=terminal]'), true);
+  await click('[data-resource=files]');
+  await page.locator('.resource-bar').getByText(/只读/).waitFor();
+  assert.equal(await page.isVisible('[data-act=fs-new]'), false);
+  assert.equal(await page.evaluate(() => window.resourceFile.resource.id), 'b'.repeat(64));
+  await click('.resource-bar button');
   await click('[data-pin]');
   await click('[data-level=warn]');
   await page.fill('#log-search', '851');
@@ -974,6 +995,11 @@ try {
   await click('#dock [data-act=docker]');
   const second = page;
   await second.locator('[data-container]').first().click();
+  await click('[data-resource=terminal]');
+  await page.waitForFunction(() => window.resourceTarget?.parent === 'session-demo0');
+  assert.equal(await page.evaluate(() => window.resourceTarget.id), 'b'.repeat(64));
+  assert.match(await page.innerText('#instruments'), /Docker/);
+  await click('[data-tab] [data-act=close-tab] >> nth=-1');
   await second.click('[data-container-op=restart]');
   await second.locator('#docker-summary').getByText('已取消操作').waitFor();
   assert.equal(await page.evaluate(() => window.operations.at(-1)), 'restart');

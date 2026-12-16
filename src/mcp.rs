@@ -276,9 +276,23 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
     }
     let run = async {
         match &action {
+            Action::ContainerFile {
+                container,
+                action,
+                expected,
+            } => {
+                ensure!(grant.is_some(), "缺少插件授权");
+                crate::plugins::resources::File::agent(action, expected.clone())?
+                    .run(&dev, &secret, container, true, None)
+                    .await
+            }
             Action::DockerQuery { mode, query } => {
                 ensure!(grant.is_some(), "缺少插件授权");
                 query.run(*mode, &dev, &secret).await
+            }
+            Action::Exec { command } if grant.is_some() && command == "docker ps -a" => {
+                // Structured IDs without exposing untruncated command lines.
+                crate::docker::collect(&dev, &secret, &crate::docker::Operation::List).await
             }
             Action::Exec { command } => ssh::exec(&dev, &secret, command).await,
             _ => {
@@ -435,6 +449,43 @@ pub fn bridge() -> Result<()> {
 mod tests {
     use super::*;
     use crate::store::{Device, Mode};
+    #[tokio::test]
+    #[ignore = "仅限指定的一次性容器"]
+    async fn remote_container_roundtrip() -> Result<()> {
+        let db = Store::open(std::path::Path::new(":memory:"))?;
+        let host = std::env::var("SSH_AS_TEST_HOST")?;
+        let container = std::env::var("TERN_TEST_CONTAINER")?;
+        let path = format!("/tmp/tern-test/{}", uid());
+        let dev = db.save(
+            Device {
+                name: host.clone(),
+                host,
+                access: Access::Write,
+                mode: Mode::Full,
+                root: "/tmp/tern-test".into(),
+                ..Default::default()
+            },
+            None,
+        )?;
+        mcp_tools::install_for_test(&db, &dev.id, true)?;
+        let mut backend = Backend::new(db)?;
+        backend.enabled = true;
+        let hub = Arc::new(Mutex::new(backend));
+        let file = format!("{path}/demo.yaml");
+        let request = |name: &str, args: Value| json!({"name":format!("plugin_tern_docker_{name}"),"arguments":args});
+        let args = json!({"device":dev.id,"container":container,"path":path});
+        call(&hub, &request("make_dir", args.clone()), 0).await?;
+        let args_file = json!({"device":dev.id,"container":container,"path":file});
+        let mut write = args_file.clone();
+        write["content"] = json!("name: test");
+        call(&hub, &request("write_file", write.clone()), 0).await?;
+        let list = call(&hub, &request("list_dir", args), 0).await?;
+        assert_eq!(list["entries"][0]["name"], "demo.yaml");
+        let doc = call(&hub, &request("read_file", args_file), 0).await?;
+        assert_eq!(doc["content"], "name: test");
+        assert!(call(&hub, &request("write_file", write), 0).await.is_err());
+        Ok(())
+    }
     #[tokio::test]
     #[ignore = "需要授权测试主机 SSH_AS_TEST_HOST 和测试容器 TERN_TEST_CONTAINER"]
     async fn remote_docker_analysis() -> Result<()> {

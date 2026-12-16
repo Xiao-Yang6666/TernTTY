@@ -131,7 +131,7 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
   }
   function update() {
     window.dispatchEvent(new Event('work-change'));
-    save.disabled = entry.link || doc.busy || !doc.dirty;
+    save.disabled = entry.readonly || entry.link || doc.busy || !doc.dirty;
     current?.tabs();
     resume.textContent = (doc.dirty ? '● ' : '') + entry.name;
   }
@@ -228,17 +228,24 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
   try {
     const [api, data] = await Promise.all([loadEditor(), read()]);
     if (!documents.has(doc)) return;
+    if (data.readonly) entry.readonly = true;
     revision = data.revision;
     bom = data.content.startsWith('\uFEFF') ? '\uFEFF' : '';
     ending = data.content.match(/\r\n|\r|\n/)?.[0] || '\n';
     original = data.content.slice(bom.length).replace(/\r\n?/g, '\n');
-    editor = api.create(source, entry.name, original, !!entry.link, (changed, line, col) => {
-      pos.textContent = '行 ' + line + ' · 列 ' + col;
-      if (!changed) return;
-      doc.dirty = !editor.document().eq(savedDoc);
-      if (!doc.busy) message(doc.dirty ? '● 未保存' : '未修改');
-      update();
-    });
+    editor = api.create(
+      source,
+      entry.name,
+      original,
+      !!(entry.readonly || entry.link),
+      (changed, line, col) => {
+        pos.textContent = '行 ' + line + ' · 列 ' + col;
+        if (!changed) return;
+        doc.dirty = !editor.document().eq(savedDoc);
+        if (!doc.busy) message(doc.dirty ? '● 未保存' : '未修改');
+        update();
+      },
+    );
     savedDoc = editor.document();
     doc.busy = false;
     update();
@@ -248,7 +255,13 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
       (bom ? ' BOM' : '') +
       ' · ' +
       { '\n': 'LF', '\r\n': 'CRLF', '\r': 'CR' }[ending];
-    message(entry.link ? '符号链接 · 只读' : bytes(data.size) + ' · Ctrl+S 保存到远端');
+    message(
+      entry.readonly
+        ? '容器文件 · 只读'
+        : entry.link
+          ? '符号链接 · 只读'
+          : bytes(data.size) + ' · Ctrl+S 保存到远端',
+    );
     preview.hidden = !editor.preview;
     preview.onclick = () => mode(rendered.hidden);
     find.disabled = false;

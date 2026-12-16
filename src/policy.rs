@@ -60,6 +60,12 @@ pub enum Risk {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     #[serde(skip_deserializing)]
+    ContainerFile {
+        container: String,
+        action: Box<Action>,
+        expected: Option<String>,
+    },
+    #[serde(skip_deserializing)]
     DockerQuery {
         mode: crate::docker_logs::Mode,
         query: crate::docker_logs::Query,
@@ -87,6 +93,9 @@ pub enum Action {
 impl Action {
     pub fn summary(&self) -> String {
         match self {
+            Self::ContainerFile {
+                container, action, ..
+            } => format!("容器 {container} · {}", action.summary()),
             Self::DockerQuery { mode, query } => query.summary(*mode),
             Self::Exec { command } => command.chars().take(512).collect(),
             Self::List { path } => format!("列目录 {path}"),
@@ -105,6 +114,7 @@ impl Action {
     }
     pub fn check(&self, device: &Device) -> Result<Risk> {
         let path = match self {
+            Self::ContainerFile { action, .. } => return action.check(device),
             Self::DockerQuery { mode, query } => {
                 query.check(*mode)?;
                 return Ok(Risk::Query);
@@ -141,7 +151,9 @@ impl Action {
                 ensure!(path != &device.root, "请先在人工终端创建授权根目录");
                 Ok(Risk::Change)
             }
-            Self::Exec { .. } | Self::DockerQuery { .. } => unreachable!(),
+            Self::ContainerFile { .. } | Self::Exec { .. } | Self::DockerQuery { .. } => {
+                unreachable!()
+            }
         }
     }
 }

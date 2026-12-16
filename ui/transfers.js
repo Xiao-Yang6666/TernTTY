@@ -1,6 +1,6 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { $, app, device, esc, bytes, icon, run, toast, confirmAction } from './common.js';
-import { sameTarget } from './workspace.js';
+import { validTarget, remoteTarget } from './files.js';
 
 const jobs = [];
 let pumping = false;
@@ -128,7 +128,7 @@ async function pump() {
     j.state = 'active';
     paintTransfers();
     try {
-      if (!sameTarget(j.dev, device(j.dev.id))) throw Error('设备已更改，请重新选择文件');
+      if (!validTarget(j.dev)) throw Error('设备已更改，请重新选择文件');
       const ticket = j.ticket;
       const progress = new Channel();
       progress.onmessage = (n) => {
@@ -146,11 +146,11 @@ async function pump() {
           });
         }
         if (j.stopping) throw Error('已取消传输');
-        if (!sameTarget(j.dev, device(j.dev.id))) throw Error('设备已更改');
+        if (!validTarget(j.dev)) throw Error('设备已更改');
       }
       const { size, skipped } = await invoke('files', {
         request: {
-          device: j.dev.id,
+          ...remoteTarget(j.dev),
           op: j.op,
           path: j.path,
           local: j.local,

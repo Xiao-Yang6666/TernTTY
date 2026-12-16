@@ -50,7 +50,7 @@ Check for stable releases in Settings → General. The Windows installer support
 
 The SSH toolbar keeps files, tunnels and Docker within reach even when the panel is collapsed. Drag to resize, dock on the right, float or maximize it. Edit remote YAML and other UTF-8 text files, preview Markdown, and combine log levels with text search. The plugin center opens over the current workspace.
 
-Docker 1.2.0 can expose read-only container lists, log search, summaries and context over MCP. Enable access per device in the plugin permissions. These tools are off by default and follow the device approval policy. See the [plugin SDK](https://github.com/Xiao-Yang6666/TernTTY-Plugins/blob/main/plugins/README.md) for the manifest and parameters.
+Docker 1.2.1 adds container terminals and a two-pane file manager. MCP can list containers, analyze logs, manage files under the device root and control services. Overwrites and service changes always require approval. Interactive shells are desktop-only. Enable access per device in the plugin permissions. These tools are off by default and follow the device approval policy. See the [plugin SDK](https://github.com/Xiao-Yang6666/TernTTY-Plugins/blob/main/plugins/README.md) for the manifest and parameters.
 
 Windows Setup creates a desktop shortcut by default. Background startup is opt-in. Upgrades preserve the two choices independently.
 

@@ -318,6 +318,7 @@ async fn close_session(
 #[derive(serde::Deserialize, Default)]
 #[serde(default)]
 struct FileRequest {
+    resource: Option<plugins::resources::Target>,
     ticket: String,
     dropped: bool,
     folder: bool,
@@ -339,6 +340,7 @@ fn cancel_listing(listings: State<Listings>, ticket: String) {
 
 #[tauri::command]
 async fn files(
+    app: tauri::AppHandle,
     hub: State<'_, Hub>,
     transfers: State<'_, Transfers>,
     listings: State<'_, Listings>,
@@ -349,7 +351,10 @@ async fn files(
     let ticket = request.ticket.clone();
     let listing = request.op == "list";
     let transfer = matches!(request.op.as_str(), "upload" | "download");
+    let resource_transfer = transfer && request.resource.is_some();
     let task = async {
+        let mut request = request;
+        let container = request.resource.take();
         let FileRequest {
             device,
             op,
@@ -386,6 +391,19 @@ async fn files(
                     "只能上传普通文件"
                 );
             }
+        }
+        if let Some(target) = container {
+            ensure!(!request.folder, "容器暂只支持单文件和多选文件传输");
+            let file = plugins::resources::File {
+                op,
+                path,
+                to,
+                content,
+                expected,
+                replace: request.replace,
+                local,
+            };
+            return target.files(&app, &device, file, progress).await;
         }
         let cached = transfers.lock().unwrap().remove(&device);
         let mut client = match cached {
@@ -502,7 +520,7 @@ async fn files(
     }
     let (cancel, cancelled) = tokio::sync::oneshot::channel();
     listings.lock().unwrap().insert(ticket.clone(), cancel);
-    let result = if transfer {
+    let result = if transfer && !resource_transfer {
         task.await.map_err(err)
     } else {
         tokio::select! {
@@ -672,6 +690,7 @@ fn app_commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
         plugins::live::stop_follow,
         plugin_badge,
         open_session,
+        plugins::resources::resource_terminal,
         monitor,
         tunnel,
         input,

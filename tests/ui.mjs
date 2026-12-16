@@ -103,7 +103,7 @@ try {
                 ],
                 tools,
                 folders: [],
-                version: '0.7.0',
+                version: '0.6.6',
                 queue: [],
                 prefs: {},
               };
@@ -114,7 +114,7 @@ try {
               ? window.newDocker
                 ? files
                     .filter((f) => f.includes('tern.docker'))
-                    .map((f) => f.replace('1.2.0', '1.3.0'))
+                    .map((f) => f.replace('1.2.1', '1.2.2'))
                 : []
               : files;
           if (cmd === 'plugin_info')
@@ -226,7 +226,7 @@ try {
     await page.evaluate(() => (window.newDocker = true));
     await click('#plugin-refresh');
     await click('[data-update="tern.docker"]');
-    assert.match(await page.innerText('#modal'), /1\.3\.0/);
+    assert.match(await page.innerText('#modal'), /1\.2\.2/);
     assert.equal(await page.isChecked('#modal [name=scope]'), false);
     await click('#modal [data-act=cancel]');
     await click('[data-more="tern.docker"]');

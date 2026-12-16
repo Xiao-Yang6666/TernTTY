@@ -321,6 +321,7 @@ mod tests {
         for cmd in [
             "control",
             "files",
+            "resource_terminal",
             "local_files",
             "stage_drop",
             "follow_logs",
