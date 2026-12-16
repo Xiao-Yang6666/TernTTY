@@ -49,6 +49,14 @@ struct Manifest {
     author: String,
     version: String,
     capability: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    presentation: Option<Presentation>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Presentation {
+    Panel,
+    Window,
 }
 struct Package {
     meta: Manifest,
@@ -379,7 +387,11 @@ fn change(db: &Store, c: Change, package: Option<Package>) -> Result<Vec<Value>>
     list(db)
 }
 #[tauri::command]
-pub async fn plugin_manage(hub: State<'_, Hub>, change_set: Change) -> IpcResult<Vec<Value>> {
+pub async fn plugin_manage(
+    app: tauri::AppHandle,
+    hub: State<'_, Hub>,
+    change_set: Change,
+) -> IpcResult<Vec<Value>> {
     let c = change_set;
     let package = if c.op == "install" {
         let pkg = Package::parse(c.text.as_deref().unwrap_or_default()).map_err(err)?;
@@ -395,7 +407,10 @@ pub async fn plugin_manage(hub: State<'_, Hub>, change_set: Change) -> IpcResult
     } else {
         None
     };
-    change(&hub.lock().unwrap().db, c, package).map_err(err)
+    let id = c.id.clone();
+    let result = change(&hub.lock().unwrap().db, c, package).map_err(err)?;
+    crate::plugin_windows::plugin_changed(&app, &id);
+    Ok(result)
 }
 
 #[derive(Default)]
@@ -426,21 +441,40 @@ pub struct Request {
     total: Option<usize>,
     docker: Option<crate::docker::Operation>,
 }
+pub fn window_info(
+    db: &Store,
+    plugin: &str,
+    revision: &str,
+    target: Option<&Device>,
+) -> Result<Value> {
+    let (package, key) = authorized_package(db, plugin, revision, target)?;
+    let mut info = package.info();
+    info["revision"] = json!(revision);
+    info["scope"] = json!(key);
+    Ok(info)
+}
 fn authorize(db: &Store, r: &Request, target: Option<&Device>) -> Result<(Package, String)> {
-    let item = load(db, &r.plugin)?.context("插件未安装")?;
+    let (pkg, key) = authorized_package(db, &r.plugin, &r.revision, target)?;
+    let cap = pkg.meta.capability.as_str();
+    ensure!(matches!(r.hours, 1 | 24), "请求无效");
+    ensure!(r.path.is_none() || cap == CLAM, "插件无文件扫描权限");
+    ensure!((cap == DOCKER) == r.docker.is_some(), "插件权限不匹配");
+    Ok((pkg, key))
+}
+fn authorized_package(
+    db: &Store,
+    plugin: &str,
+    revision: &str,
+    target: Option<&Device>,
+) -> Result<(Package, String)> {
+    let item = load(db, plugin)?.context("插件未安装")?;
     ensure!(
-        item.enabled && item.revision == r.revision,
+        item.enabled && item.revision == revision,
         "插件已停用或权限已改变"
     );
     let pkg = Package::parse(&item.text)?;
-    let cap = pkg.meta.capability.as_str();
-    ensure!(
-        pkg.meta.id == r.plugin && matches!(r.hours, 1 | 24),
-        "请求无效"
-    );
-    ensure!(r.path.is_none() || cap == CLAM, "插件无文件扫描权限");
-    ensure!((cap == DOCKER) == r.docker.is_some(), "插件权限不匹配");
-    let (key, hash) = match (cap, target) {
+    ensure!(pkg.meta.id == plugin, "请求无效");
+    let (key, hash) = match (pkg.meta.capability.as_str(), target) {
         (EVENTS, None) => ("local", String::new()),
         (COUNT, None) => ("window", String::new()),
         (EVENTS | CLAM | DOCKER, Some(dev)) => {
@@ -455,12 +489,24 @@ fn authorize(db: &Store, r: &Request, target: Option<&Device>) -> Result<(Packag
 }
 #[tauri::command]
 pub async fn run_plugin(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     hub: State<'_, Hub>,
     sessions: State<'_, Sessions>,
     jobs: State<'_, Jobs>,
     request: Request,
 ) -> IpcResult<Value> {
+    if window.label() != "main" {
+        use tauri::Manager;
+        app.state::<crate::plugin_windows::Windows>()
+            .check(
+                window.label(),
+                &request.plugin,
+                &request.revision,
+                request.id.as_deref(),
+            )
+            .map_err(err)?;
+    }
     let plugin = request.plugin.clone();
     let action = if let Some(op) = &request.docker {
         op.title()
@@ -485,7 +531,15 @@ pub async fn run_plugin(
         }
         _ => action.to_owned(),
     };
-    let result = run_inner(&app, &hub, &sessions, &jobs, request).await;
+    let result = run_inner(
+        &app,
+        &hub,
+        &sessions,
+        &jobs,
+        request,
+        window.label() != "main",
+    )
+    .await;
     if valid_id(&plugin) {
         let _ = hub.lock().unwrap().db.log(
             audit_device.as_deref().unwrap_or(&plugin),
@@ -505,6 +559,7 @@ async fn run_inner(
     sessions: &Sessions,
     jobs: &Jobs,
     r: Request,
+    detached: bool,
 ) -> Result<Value> {
     let target = if let Some(id) = &r.id {
         Some(
@@ -588,6 +643,20 @@ async fn run_inner(
     }
     let result = tokio::task::spawn_blocking(move || pkg.execute(Some(input))).await?;
     valid()?;
+    if let Ok(view) = &result
+        && view["alerts"]
+            .as_array()
+            .is_some_and(|alerts| !alerts.is_empty())
+        && detached
+    {
+        use tauri::Emitter;
+        let _ = app.emit_to(
+            "main",
+            "plugin-alerts",
+            json!({"plugin":r.plugin,
+          "revision":r.revision,"id":r.id,"scope":scope,"alerts":view["alerts"]}),
+        );
+    }
     result
 }
 

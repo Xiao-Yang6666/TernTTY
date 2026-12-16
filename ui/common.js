@@ -1,6 +1,12 @@
 import {
   createElement,
   ArrowDown,
+  Boxes,
+  ChartColumn,
+  PanelRightOpen,
+  ExternalLink,
+  Puzzle,
+  ScanLine,
   ArrowUp,
   ArrowUpRight,
   FolderTree,
@@ -63,6 +69,12 @@ export const $ = (query, parent = document) => parent.querySelector(query);
 export const $$ = (query, parent = document) => [...parent.querySelectorAll(query)];
 const icons = {
   ArrowDown,
+  Boxes,
+  ChartColumn,
+  PanelRightOpen,
+  ExternalLink,
+  Puzzle,
+  ScanLine,
   ArrowUp,
   ArrowUpRight,
   FolderTree,

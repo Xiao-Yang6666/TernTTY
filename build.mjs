@@ -59,10 +59,11 @@ writeFileSync('icons/pending.png', PNG.sync.write(icon));
 mkdirSync('dist', { recursive: true });
 copyFileSync('icons/icon.png', 'dist/terntty.png');
 copyFileSync('ui/index.html', 'dist/index.html');
+copyFileSync('ui/plugin.html', 'dist/plugin.html');
 await build({
-  entryPoints: ['ui/app.js'],
-  outfile: 'dist/app.js',
+  entryPoints: ['ui/app.js', 'ui/plugin.js'],
+  outdir: 'dist',
   bundle: true,
   minify: true,
-  target: ['chrome110','safari16'],
+  target: ['chrome110', 'safari16'],
 });

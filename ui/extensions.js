@@ -14,7 +14,7 @@ import {
 } from './common.js';
 import { save, installed, catalog, defaults, preview, appearancePage } from './appearance.js';
 import { parsePack, widgets } from './extension-api.js';
-import { resetTools, toolsPanel } from './tools.js';
+import { resetTools, toolsPanel, toolGlyph } from './tools.js';
 import { renderStatus } from './app.js';
 import './extensions.css';
 const labels = {
@@ -122,7 +122,7 @@ function permission(p, installing) {
     async (form) => {
       await change(p, installing ? 'install' : 'enable', form.getAll('scope'));
       toast(
-        findTool(p.id)?.enabled ? '插件已启用，可从状态栏打开' : '插件已停用，可在已安装中授权',
+        findTool(p.id)?.enabled ? '插件已启用，可从左侧插件栏打开' : '插件已停用，可在已安装中授权',
       );
     },
   );
@@ -199,17 +199,7 @@ function row(p, discover) {
   const builtin = !tool && p.id.startsWith('tern.');
   const enabled = tool ? p.enabled : app.prefs.widgets.includes(p.id);
   const using = theme && [app.prefs.theme, app.prefs.terminalTheme].includes(p.id);
-  const glyph = theme
-    ? 'LayoutGrid'
-    : !tool
-      ? 'Clock3'
-      : p.capability === 'docker.containers'
-        ? 'Server'
-        : p.capability === 'events.read'
-          ? 'ShieldCheck'
-          : p.capability === 'files.clamav'
-            ? 'FolderTree'
-            : 'PlugZap';
+  const glyph = theme ? 'LayoutGrid' : !tool ? 'Clock3' : toolGlyph(p);
   const meta = p.broken
     ? '包损坏 · 请卸载后重新安装'
     : tool
@@ -381,7 +371,7 @@ export function extensionsPage() {
      ? `<section class="plugin-help"><h3>贡献插件</h3>
  <p>主题与组件使用 JSON，功能插件使用签名的 WebAssembly 包。示例和完整构建步骤见源码包的 plugins 目录。</p>
  <strong>01　制作外观包</strong><p>在外观页导出配色，修改 ID 和色值，从文件导入预览。状态栏组件可参考 extensions/utc.json。</p>
- <strong>02　开发功能插件</strong><p>复制 plugins/overview 示例，用 Rust SDK 接收结构化数据并返回视图。支持会话数量、日志事件、容器概览和 ClamAV 检查。</p>
+ <strong>02　开发功能插件</strong><p>复制 plugins/overview 示例，用 Rust SDK 接收结构化数据并返回视图。支持会话数量、日志事件、容器概览和 ClamAV 检查。清单填写 presentation 为 window 可默认独立打开。</p>
  <strong>03　分发与更新</strong><p>使用 pack.mjs 签名并生成索引。可分享单个文件或公开 GitHub 仓库地址。升级需要相同签名密钥和更高的版本号。</p>
  <strong>运行记录</strong><p>在设置的操作记录中查看插件执行与权限变更。运行失败的具体原因显示在插件面板。</p></section>`
      : `<div class="line"><input id="plugin-filter" placeholder="搜索插件、主题和组件" aria-label="搜索插件" value="${esc(query)}">${page === 'discover' ? `<button class="btn" id="plugin-source">${icon('FolderOpen', 15)}插件源</button><button class="icon" id="plugin-refresh" title="刷新目录" aria-label="刷新目录">${icon('RefreshCw')}</button>` : ''}</div>

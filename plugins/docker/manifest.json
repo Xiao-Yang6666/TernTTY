@@ -3,9 +3,10 @@
   "kind": "tool",
   "id": "tern.docker",
   "name": "Docker 容器",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "TernTTY",
   "description": "浏览容器状态、镜像和端口，搜索近期日志，确认后管理容器。",
   "capability": "docker.containers",
+  "presentation": "window",
   "action": "打开容器"
 }

@@ -8,16 +8,17 @@ import {
   icon,
   panel,
   closePanel,
-  time,
   toast,
   confirmAction,
+  run,
+  actionMenu,
 } from './common.js';
 import { active, panes } from './sessions.js';
 import { currentDirectory } from './files.js';
 import { sameTarget } from './workspace.js';
 import { mergeHistory } from './history.js';
 import './tools.css';
-import { dockerPanel } from './docker.js';
+import { alertRow, result } from './tool-view.js';
 
 const enabled = () => (app.tools || []).filter((t) => t.enabled);
 const jobs = new Map();
@@ -66,17 +67,71 @@ const valid = (t, h) =>
   targets(t).get(h.key)?.id === h.id;
 const unread = () =>
   history.filter((row) => !row.read && enabled().some((t) => row.plugin === t.id)).length;
-function label() {
-  const n = unread();
+let panelId;
+function preferredTarget(tool) {
+  const available = targets(tool);
+  const selected = app.page === 'term' ? active()?.dev?.id : null;
   return (
-    icon(n ? 'Bell' : 'LayoutGrid', 14) +
-    (n ? '插件提醒 ' + n : enabled().length === 1 ? esc(enabled()[0].name) : '插件')
+    available.get(selected) ||
+    available.get('window') ||
+    (!selected && available.size === 1 ? available.values().next().value : null)
   );
 }
-export function toolStatus() {
-  return enabled().length
-    ? `<button class="push" id="tool-status" data-act="tools" data-alert="${unread() > 0}">${label()}</button>`
-    : '<i class="push"></i>';
+const standalone = (t) => t.capability === 'docker.containers' || t.presentation === 'window';
+export function toolGlyph(t) {
+  return (
+    {
+      'docker.containers': 'Boxes',
+      'events.read': 'ShieldCheck',
+      'files.clamav': 'ScanLine',
+      'sessions.count': 'ChartColumn',
+    }[t.capability] || 'PlugZap'
+  );
+}
+function popOut(tool, h) {
+  if (!h || !valid(tool, h)) throw Error('请先连接已授权的设备');
+  return invoke('open_plugin_window', { plugin: tool.id, revision: tool.revision, id: h.id });
+}
+export function renderRail() {
+  const rail = $('#plugin-rail');
+  const tools = enabled();
+  rail.hidden = !tools.length;
+  if (!tools.length) {
+    delete rail.dataset.state;
+    rail.replaceChildren();
+    return;
+  }
+  const html = tools
+    .map((t) => {
+      const count = history.filter((a) => a.plugin === t.id && !a.read).length;
+      const title =
+        t.name + (standalone(t) ? ' · 独立窗口' : '') + (count ? ' · ' + count + ' 条未读' : '');
+      return `<button data-tool="${esc(t.id)}" aria-label="${esc(title)}" title="${esc(title)}" aria-pressed="${panelId === t.id}">${icon(toolGlyph(t), 21)}${count ? `<b>${count}</b>` : ''}</button>`;
+    })
+    .join('');
+  if (rail.dataset.state === html) return;
+  rail.dataset.state = html;
+  rail.innerHTML = `<div>${html}</div><button data-act="plugins" title="管理插件" aria-label="管理插件">${icon('Puzzle', 20)}</button>`;
+  for (const b of rail.querySelectorAll('[data-tool]')) {
+    const id = b.dataset.tool;
+    b.onclick = () => run(() => (panelId === id ? closePanel() : toolsPanel(id)));
+    b.oncontextmenu = (e) => {
+      e.preventDefault();
+      const tool = enabled().find((t) => t.id === id);
+      if (!tool) return;
+      const h = preferredTarget(tool);
+      actionMenu(b, [
+        ['detach', '在独立窗口打开', 'ExternalLink', () => popOut(tool, h), !h],
+        [
+          'panel',
+          tool.capability === 'docker.containers' ? '选择设备' : '在侧面板打开',
+          'PanelRightOpen',
+          () => toolsPanel(id, true),
+        ],
+        ['manage', '管理插件', 'Settings2', () => $('[data-act=plugins]', rail).click()],
+      ]);
+    };
+  }
 }
 function migrateAlerts() {
   const legacy = read('guard-events');
@@ -97,11 +152,7 @@ function migrateAlerts() {
   }
 }
 function persist() {
-  const btn = $('#tool-status');
-  if (btn) {
-    btn.innerHTML = label();
-    btn.dataset.alert = String(unread() > 0);
-  }
+  renderRail();
   invoke('plugin_badge', { count: unread() }).catch(() => {});
   try {
     localStorage.setItem('tool-alerts', JSON.stringify(history));
@@ -160,6 +211,13 @@ function record(t, h, items) {
       .catch(() => {});
   }
 }
+export function windowAlerts({ plugin, revision, scope, id, alerts }) {
+  const tool = enabled().find((t) => t.id === plugin && t.revision === revision);
+  const target = tool && targets(tool).get(scope);
+  if (!target || target.id !== id) return;
+  record(tool, target, alerts);
+  redraw?.();
+}
 async function execute(t, h, path = null) {
   const s = state(t, h.key);
   if (s.busy || !valid(t, h)) return;
@@ -212,43 +270,22 @@ async function execute(t, h, path = null) {
     redraw?.();
   }
 }
-function alertRow(a) {
-  return `<div class="tool-event ${a.priority === 2 ? 'urgent' : ''}"><strong>${a.read === false ? '● ' : ''}${esc(a.title)}</strong><div>${esc(a.detail)}</div><small>${a.name ? esc(a.name) + ' · ' : ''}${esc(a.source)} · ${esc(time(a.at))}</small></div>`;
-}
-const rows = (items) =>
-  (items || [])
-    .map(
-      ([a, b]) =>
-        `<div class="tool-source"><span>${esc(a)}</span><span>${esc(typeof b === 'number' ? time(b) : b)}</span></div>`,
-    )
-    .join('');
-function result(t, s, h) {
-  const v = s.view;
-  if (!v) return `<section><strong>${esc(t.name)}</strong><p>${esc(t.description)}</p></section>`;
-  return `<section><strong>${esc(v.headline)}</strong>
- <small>${t.capability === 'events.read' ? '近 ' + s.range + ' 小时 · ' : ''}${esc(time(s.at))}${s.resultPath ? ' · ' + esc(s.resultPath) : ''}</small>
- ${(v.alerts || []).map(alertRow).join('')}
- ${rows(v.rows)}
- ${(v.notes || [])
-   .filter(Boolean)
-   .map((n) => `<p class="plugin-text">${esc(n)}</p>`)
-   .join('')}
- ${(v.details || []).map((d) => `<details><summary>${esc(d.title)}</summary><p class="plugin-text">${esc(d.text)}</p>${rows(d.rows)}</details>`).join('')}
- ${t.capability === 'files.clamav' && v.ready === true ? `<div class="line tool-controls"><input id="scan-path" aria-label="扫描路径" value="${esc(s.path ?? currentDirectory(h.key) ?? '')}" placeholder="具体绝对路径"><button class="btn" id="scan-start" ${s.busy ? 'disabled' : ''}>扫描</button></div>` : ''}</section>`;
-}
-export function toolsPanel(preferred) {
-  const tools = enabled();
-  if (!tools.length) return;
-  let tool =
-    tools.find((t) => t.id === preferred) ||
-    tools.find((t) => history.some((row) => row.plugin === t.id && !row.read)) ||
-    tools[0];
-  let selected = app.page === 'term' ? active()?.dev?.id : null;
-  const openDocker = () => dockerPanel(tool, targets(tool), selected, (h) => valid(tool, h));
-  if (tool.capability === 'docker.containers' && (preferred || tools.length === 1))
-    return openDocker();
+export function toolsPanel(preferred, forcePanel = false) {
+  const tool = enabled().find((t) => t.id === preferred);
+  if (!tool) return;
+  const target = preferredTarget(tool);
+  let selected = target?.key;
+  if (standalone(tool) && target && !forcePanel) return popOut(tool, target);
   app.drawer = 'tools';
-  panel('插件', '<div id="tool-panel"></div>');
+  const docker = tool.capability === 'docker.containers';
+  panel(tool.name, '<div id="tool-panel"></div>');
+  $('#drawer [data-act=close-panel]').insertAdjacentHTML(
+    'beforebegin',
+    `${docker ? '' : `<button class="icon" id="detach-tool" title="在独立窗口打开" aria-label="在独立窗口打开">${icon('ExternalLink')}</button>`}<button class="icon" data-act="plugins" title="管理插件" aria-label="管理插件">${icon('Settings2')}</button>`,
+  );
+
+  panelId = tool.id;
+  renderRail();
   let signature;
   const draw = () => {
     const available = targets(tool);
@@ -263,32 +300,30 @@ export function toolsPanel(preferred) {
     const open = [...root.querySelectorAll('details')].map((d) => d.open);
     const periodic = tool.capability === 'events.read';
     const log = history.filter((a) => a.plugin === tool.id);
-    root.innerHTML = `<div class="line"><select id="tool-choice" aria-label="功能插件">${tools.map((p) => `<option value="${p.id}" ${p.id === tool.id ? 'selected' : ''}>${esc(p.name)}${history.some((a) => !a.read && a.plugin === p.id) ? ' · 有提醒' : ''}</option>`).join('')}</select><button class="icon" data-act="plugins" title="管理插件" aria-label="管理插件">${icon('Settings2')}</button></div>
- ${
-   h
-     ? `<div class="line tool-controls"><select id="tool-host" aria-label="检查目标">${[...available.values()].map((v) => `<option value="${esc(v.key)}" ${v.key === selected ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select>
+    root.innerHTML = `${
+      h
+        ? `<div class="line tool-controls"><select id="tool-host" aria-label="检查目标">${[...available.values()].map((v) => `<option value="${esc(v.key)}" ${v.key === selected ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select>
  ${periodic ? `<select id="tool-hours" aria-label="时间范围" ${s.busy ? 'disabled' : ''}><option value="1">近 1 小时</option><option value="24" ${s.hours === 24 ? 'selected' : ''}>近 24 小时</option></select>` : ''}</div>
  <div class="line tool-controls">${periodic ? `<label class="check"><input type="checkbox" id="tool-watch" ${watched.has(jobKey(tool, h.key)) ? 'checked' : ''}>每 5 分钟检查</label>` : ''}
  <button class="btn primary push" id="tool-run" ${s.busy ? 'disabled' : ''}>${s.busy ? '运行中…' : esc(tool.action)}</button></div>
  ${periodic ? '<small>仅在应用运行且目标可用时定时检查。</small>' : ''}
  ${s.error ? `<p class="tool-warn">${esc(s.error)}${s.view ? ' · 下方为上次结果' : ''}</p>` : ''}
- ${result(tool, s, h)}`
-     : `<section><strong>暂无可用目标</strong><p>请先连接已授权的 SSH 设备，或在插件中心修改设备授权。</p><button class="btn" data-act="plugins">管理插件</button></section>`
- }
+ ${result(tool, s, tool.capability === 'files.clamav' ? currentDirectory(h.key) : '')}`
+        : `<section><strong>暂无可用目标</strong><p>请先连接已授权的 SSH 设备，或在插件中心修改设备授权。</p><button class="btn" data-act="plugins">管理插件</button></section>`
+    }
  ${log.length ? `<section><div class="line"><strong>最近提醒 · 全部目标</strong><button class="push" id="tool-read">全部已读</button></div><small>本机保存最多 50 条，保留 7 天，可能包含 IP。</small>${log.map(alertRow).join('')}<button id="tool-clear">清空记录</button></section>` : ''}`;
     [...root.querySelectorAll('details')].forEach((d, i) => (d.open = !!open[i]));
     root.scrollTop = pos;
     const pick = tool;
-    $('#tool-choice').onchange = (e) => {
-      tool = tools.find((t) => t.id === e.target.value);
-      if (tool.capability === 'docker.containers') {
-        draw();
-        openDocker();
-        return;
-      }
-      root.replaceChildren();
-      draw();
-    };
+    const detach = () =>
+      run(async () => {
+        await popOut(tool, h);
+        if (panelId === tool.id) closePanel();
+      });
+    if (!docker) {
+      $('#detach-tool').disabled = !h;
+      $('#detach-tool').onclick = detach;
+    }
     if (log.length) {
       $('#tool-read').onclick = () => {
         for (const a of log) a.read = true;
@@ -308,8 +343,7 @@ export function toolsPanel(preferred) {
       root.replaceChildren();
       draw();
     };
-    $('#tool-run').onclick = () =>
-      pick.capability === 'docker.containers' ? openDocker() : execute(pick, h);
+    $('#tool-run').onclick = () => (docker ? detach() : execute(pick, h));
     if (periodic) {
       $('#tool-hours').onchange = (e) => {
         s.hours = Number(e.target.value);
@@ -355,6 +389,8 @@ export function toolsPanel(preferred) {
   }, 1500);
   app.cancelPanel = () => {
     clearInterval(handle);
+    panelId = null;
+    renderRail();
     redraw = null;
   };
   draw();

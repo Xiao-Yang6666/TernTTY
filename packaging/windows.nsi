@@ -3,7 +3,7 @@ Unicode true
 !include LogicLib.nsh
 Name "TernTTY"
 !ifndef VERSION
-!define VERSION "0.6.1"
+!define VERSION "0.6.2"
 !endif
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\TernTTY"
 RequestExecutionLevel user

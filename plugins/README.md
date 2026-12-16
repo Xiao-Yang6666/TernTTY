@@ -18,16 +18,24 @@ node plugins/pack.mjs pack plugins/overview/manifest.json plugins/target/wasm32-
 
 ## 清单和包
 
-- 参考 [overview/manifest.json](overview/manifest.json)。所有字段都必填，不可增加未知字段。`api` 固定为 1，`kind` 固定为 `tool`，`id` 为 `author.name`，每段最多 31 位，小写字母开头，其余可用小写字母、数字和连字符。`tern.` 前缀仅供与宿主发布公钥一致的包使用。
+- 参考 [overview/manifest.json](overview/manifest.json)。示例中的字段均为必填，另可声明 `presentation`，不可增加未知字段。`api` 固定为 1，`kind` 固定为 `tool`，`id` 为 `author.name`，每段最多 31 位，小写字母开头，其余可用小写字母、数字和连字符。`tern.` 前缀仅供与宿主发布公钥一致的包使用。
 - `version` 使用三段正式版本号，每段最多六位。`name`、`author`、`description`、`action` 分别最多 32、42、160、12 个字符。每个包只可声明一种 `capability`。数据源和目标选择器由宿主决定。
 - `.tern` 是包含 `key`、`signature` 和 `payload` 的 UTF-8 JSON。payload 是精确的 JSON 字符串，解析后含 manifest 与 Base64 编码的 wasm。使用 Ed25519 签名原始 payload 的 UTF-8 字节，公钥与签名均以标准 Base64 编码。界面指纹为原始公钥字节的 SHA-256 十六进制值。
 - 首次安装社区包前需自行向作者核对指纹。更新必须通过同一公钥签名，且版本更高。安装和更新均需要用户确认，不会继承原有设备授权。`src/release.pub` 仅含发行版公钥，构建应用、创建社区扩展都不需要发行私钥。
+
+## 侧面板与独立窗口
+
+从 TernTTY 0.6.2 起，功能插件可在清单中添加 `"presentation": "window"`。用户点击左侧图标后，宿主使用独立的系统窗口展示插件结果，主终端仍可操作。参考 [Docker 清单](docker/manifest.json)。省略该字段或设置为 `"panel"` 时默认使用侧面板。容器视图需要更大空间，`docker.containers` 始终在独立窗口展示，兼容旧插件。0.6.1 及更早宿主会拒绝带新字段的包。
+
+- 用户可以右键图标选择打开方式。没有明确目标时先在主窗口选择已授权设备。定时检查和提醒记录由主窗口管理。
+- 同一插件、授权版本和目标复用一个窗口。SSH 窗口绑定打开时的会话，切换标签不会换机。撤销授权或断开该会话后窗口关闭。
+- 宿主负责创建和渲染原生窗口。插件仍然只返回结构化数据，不能注入 HTML、脚本或外部网址，也无法调用任意桌面接口。
 
 ## 输入与数据最小化
 
 | capability | 输入字段 | 触发条件 |
 | --- | --- | --- |
-| `sessions.count` | `total` 与 `online`，窗口内终端和活动会话数量 | 手动 |
+| `sessions.count` | `total` 与 `online`，窗口内终端和活动会话数量 | 打开或刷新 |
 | `docker.containers` | `containers` 仅含 id、name、image、state、status、ports、created。日志文本与操作按钮由宿主管理，Wasm 只生成统计摘要 | 已授权且已连接的 SSH 设备，打开或刷新容器面板 |
 | `events.read` | `local`、`hours`、`events`，Windows 或 Linux 的规范化事件文本 | 授权目标，手动或用户选择每 5 分钟运行 |
 | `files.clamav` | `op` 为 probe 或 scan，`code`、`out`，扫描另有 `err`、`at` | 已授权且已连接的 Linux SSH 设备。路径由用户输入并单独确认 |

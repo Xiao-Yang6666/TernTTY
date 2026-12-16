@@ -28,10 +28,24 @@ try {
         rows: [['Windows', '未读取']],
         notes: ['<b>原样显示</b>'],
       };
+      const callbacks = [];
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
-        transformCallback: () => 1,
+        transformCallback: (callback) => callbacks.push(callback) - 1,
         invoke: async (cmd, args) => {
+          if (cmd === 'plugin:event|listen' && args.event === 'plugin-alerts') {
+            window.sendAlerts = (revision) =>
+              callbacks[args.handler]({
+                payload: {
+                  plugin: 'tern.logs',
+                  revision,
+                  scope: 'local',
+                  id: null,
+                  alerts: [{ ...sample.alerts[0], title: '独立窗口提醒', ip: '192.0.2.2' }],
+                },
+              });
+            return 1;
+          }
           if (cmd === 'startup') return args.enabled ?? false;
           if (cmd === 'backup_lock') {
             window.unlockDone?.({ session: 'stale', ttl: 300 });
@@ -78,7 +92,7 @@ try {
                 ],
                 tools,
                 folders: [],
-                version: '0.6.1',
+                version: '0.6.2',
                 queue: [],
                 prefs: {},
               };
@@ -107,6 +121,10 @@ try {
               });
             return tools;
           }
+          if (cmd === 'open_plugin_window') {
+            window.opened = args;
+            return;
+          }
           if (cmd === 'run_plugin') return sample;
           if (cmd === 'import_pack') return pack;
           return null;
@@ -133,7 +151,7 @@ try {
   };
   try {
     await click('[data-act=settings]');
-    assert.equal(await page.locator('#tool-status').count(), 0);
+    assert.equal(await page.isVisible('#plugin-rail'), false);
     await click('[data-act=sec-extensions]');
     await page.locator('[data-install="tern.logs"]').waitFor();
     await snap('discover');
@@ -142,28 +160,39 @@ try {
     await click('#modal [value="local"]');
     await snap('authorize');
     await click('#modal [type=submit]');
-    await click('#tool-status');
+    await click('[data-tool="tern.logs"]');
     await click('#tool-run');
     await page.locator('#tool-panel .tool-event').first().waitFor();
     assert.match(await page.innerText('#tool-panel'), /多次失败后登录成功/);
     assert.match(await page.innerText('#tool-panel'), /未读取/);
     assert.match(await page.innerText('#tool-panel'), /<b>原样显示<\/b>/);
     await click('#tool-run');
-    assert.equal(await page.innerText('#tool-status'), '插件提醒 1');
+    assert.equal(await page.innerText('[data-tool="tern.logs"] b'), '1');
     await snap('result');
     await click('#tool-read');
-    assert.equal(await page.innerText('#tool-status'), '日志检测');
+    assert.equal(await page.locator('[data-tool="tern.logs"] b').count(), 0);
+    await click('#detach-tool');
+    assert.equal(await page.evaluate(() => window.opened.plugin), 'tern.logs');
+    assert.equal(await page.isVisible('#drawer'), false);
+    await page.evaluate(() => window.sendAlerts('stale'));
+    assert.equal(await page.locator('[data-tool="tern.logs"] b').count(), 0);
+    await page.evaluate(() => window.sendAlerts(window.opened.revision));
+    assert.equal(await page.innerText('[data-tool="tern.logs"] b'), '1');
     await click('[data-act=plugins]');
     await click('[data-page=discover]');
     assert.equal(await page.locator('[data-install="tern.logs"]').count(), 0);
     await click('[data-install="sample.overview"]');
     await click('#modal [type=submit]');
+    await page.locator('[data-tool="sample.overview"]').click({ button: 'right' });
+    await click('[data-detach]');
+    assert.equal(await page.evaluate(() => window.opened.plugin), 'sample.overview');
     await click('[data-more="sample.overview"]');
     assert.equal(await page.locator('[data-permissions="sample.overview"]').count(), 0);
     await snap('plugin-menu');
     await page.keyboard.press('Escape');
     await click('[data-more="tern.logs"]');
     await click('[data-use="tern.logs"]');
+    assert.equal(await page.locator('[data-tool="tern.logs"]').count(), 0);
     await click('[data-more="tern.logs"]');
     await click('[data-remove="tern.logs"]');
     await click('#modal [type=submit]');

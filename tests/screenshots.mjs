@@ -18,7 +18,7 @@ try {
     await page.mouse.move(4, 4);
     await page.screenshot({ path: folder + '/' + name + '.png', animations: 'disabled' });
   };
-  await page.addInitScript(() => {
+  await page.context().addInitScript(() => {
     const machine = {
       id: 'demo',
       name: 'Atlas · API',
@@ -62,6 +62,25 @@ try {
     ];
     window.filesCalled = 0;
     window.operations = [];
+    window.inputs = [];
+    const docker = {
+      id: 'tern.docker',
+      capability: 'docker.containers',
+      name: 'Docker 容器',
+      revision: '1',
+      enabled: true,
+      scopes: ['demo', 'demo0'],
+    };
+    const clam = {
+      id: 'tern.clam',
+      name: '文件检查',
+      capability: 'files.clamav',
+      revision: '3',
+      action: '检查引擎',
+      enabled: true,
+      scopes: ['demo0'],
+      presentation: 'window',
+    };
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
       transformCallback: () => 1,
@@ -73,16 +92,27 @@ try {
               recent,
               enabled: true,
               folders: [],
-              version: '0.6.1',
+              version: '0.6.2',
               prefs: { font: 16, typeface: 'Consolas' },
               tools: [
+                docker,
+                clam,
                 {
-                  id: 'tern.docker',
-                  capability: 'docker.containers',
-                  name: 'Docker 容器',
+                  id: 'sample.overview',
+                  capability: 'sessions.count',
+                  name: '会话概览',
+                  revision: '2',
+                  enabled: true,
+                  scopes: ['window'],
+                  presentation: 'window',
+                },
+                {
+                  id: 'tern.logs',
+                  capability: 'events.read',
+                  name: '日志检测',
                   revision: '1',
                   enabled: true,
-                  scopes: ['demo', 'demo0'],
+                  scopes: ['local'],
                 },
               ],
               queue,
@@ -90,7 +120,46 @@ try {
           if (args.op === 'queue') return queue;
           if (args.op === 'remember') return recent;
         }
+        if (cmd === 'input') {
+          window.inputs.push(args.text);
+          return;
+        }
+        if (cmd === 'open_plugin_window') {
+          const url = new URL('plugin.html', location.href);
+          url.searchParams.set('id', args.id || '');
+          url.searchParams.set('plugin', args.plugin);
+          window.open(url.href, '_blank');
+          return;
+        }
+        if (cmd === 'plugin_context') {
+          const p = new URLSearchParams(location.search);
+          const id = p.get('id');
+          if (p.get('plugin') === 'sample.overview')
+            return {
+              tool: {
+                id: 'sample.overview',
+                name: '会话概览',
+                scope: 'window',
+                capability: 'sessions.count',
+                action: '刷新统计',
+                revision: '2',
+              },
+              total: 2,
+              name: '当前窗口',
+              id: null,
+            };
+          const d = devices.find((d) => id === 'session-' + d.id);
+          return {
+            tool: p.get('plugin') === 'tern.clam' ? clam : docker,
+            id,
+            name: d.name,
+            access: d.access,
+          };
+        }
         if (cmd === 'run_plugin') {
+          if (args.request.plugin === 'tern.clam') return { headline: '引擎可用', ready: true };
+          if (args.request.plugin === 'sample.overview')
+            return { headline: '2 个在线会话', rows: [['在线比例', '100%']] };
           const d = args.request.docker;
           window.operations.push(d.op);
           if (d.op === 'list')
@@ -190,14 +259,29 @@ try {
   await page.fill('#pick-search', 'atlas');
   await page.keyboard.press('Enter');
   assert.equal(await page.locator('[data-tab]').count(), 1);
-  await click('[data-act=docker]');
-  await click('[data-container]');
-  await page.locator('#docker-log').getByText('listening', { exact: false }).waitFor();
-  assert.equal(await page.locator('[data-container-op]').count(), 0);
-  await page.fill('#log-search', 'error');
-  assert.equal(await page.innerText('#docker-log'), 'ERROR <script>text</script>');
-  await snap('docker');
-  await click('#modal [data-act=cancel]');
+  async function openTool(id) {
+    const opened = page.waitForEvent('popup');
+    await click('[data-tool="' + id + '"]');
+    const child = await opened;
+    child.setDefaultTimeout(5000);
+    await child.waitForLoadState();
+    assert.equal(await page.isVisible('#modal'), false);
+    return child;
+  }
+  await snap('plugin-rail');
+  const child = await openTool('tern.docker');
+  await child.setViewportSize({ width: 990, height: 650 });
+  await child.locator('[data-container]').first().click();
+  await child.locator('#docker-log').getByText('listening', { exact: false }).waitFor();
+  assert.equal(await child.locator('[data-container-op]').count(), 0);
+  await child.fill('#log-search', 'error');
+  assert.equal(await child.innerText('#docker-log'), 'ERROR <script>text</script>');
+  await child.screenshot({ path: folder + '/docker.png' });
+  await page.bringToFront();
+  await page.locator('.xterm-helper-textarea').first().focus();
+  await page.keyboard.type('abc');
+  await page.waitForFunction(() => window.inputs.join('').includes('abc'));
+  assert.equal(await child.inputValue('#log-search'), 'error');
   await click('#instruments [data-act=files]');
   await page.locator('[data-entry]').first().waitFor();
   await snap('workspace');
@@ -230,13 +314,27 @@ try {
   await click('[data-act=close-panel]');
   await page.keyboard.press('Control+Shift+t');
   await click('[data-pick][data-id=demo0]');
-  await click('[data-act=docker]');
-  await click('[data-container]');
-  await click('[data-container-op=stop]');
-  await page.locator('#docker-status').getByText('已取消操作').waitFor();
-  await page.locator('[data-container]').nth(1).click();
-  await page.locator('[data-container-op=start]').waitFor();
-  await page.keyboard.press('Escape');
+  await page.locator('#readings').getByText('12%').waitFor();
+  const second = await openTool('tern.docker');
+  await second.locator('[data-container]').first().click();
+  await second.click('[data-container-op=stop]');
+  await second.locator('#docker-status').getByText('已取消操作').waitFor();
+  await second.locator('[data-container]').nth(1).click();
+  await second.locator('[data-container-op=start]').waitFor();
+  assert.equal(await child.inputValue('#log-search'), 'error');
+  await second.close();
+  const overview = await openTool('sample.overview');
+  await overview.getByText('在线比例').waitFor();
+  await overview.close();
+  const scanner = await openTool('tern.clam');
+  await scanner.click('#tool-run');
+  await scanner.fill('#scan-path', '/tmp/test');
+  await scanner.click('#scan-start');
+  await scanner.locator('#modal[open]').waitFor();
+  await scanner.click('#modal [data-act=cancel]');
+  assert.equal(await scanner.isVisible('#modal'), false);
+  await scanner.close();
+  await child.close();
   await click('[data-act=launch]');
   await click('[data-pick=local]');
   await click('[data-act=launch]');

@@ -1,6 +1,12 @@
 #drawer:has(#tool-panel) {
   width: clamp(350px, 31vw, 480px);
 }
+#drawer:has(#tool-panel) h2 {
+  margin-right: auto;
+}
+#tool-panel .tool-controls:first-child {
+  margin-top: 0;
+}
 #tool-panel {
   flex: 1;
   min-height: 0;
@@ -105,12 +111,8 @@
 .tool-event.urgent {
   background: var(--dangerbg);
 }
-.tool-event.urgent strong,
-#status #tool-status[data-alert='true'] {
+.tool-event.urgent strong {
   color: var(--red);
-}
-#tool-status {
-  white-space: nowrap;
 }
 @media (max-width: 1080px) {
   #status {
@@ -134,10 +136,63 @@
   text-align: right;
   max-width: 64%;
 }
-#tool-status {
-  max-width: 160px;
-  overflow: hidden;
-}
 #tool-panel .tool-event {
   user-select: text;
+}
+#plugin-rail {
+  flex: 0 0 44px;
+  min-height: 0;
+  background: var(--panel);
+  border-right: 1px solid var(--stroke);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  padding: 6px 0;
+}
+#plugin-rail > div {
+  overflow: auto;
+  scrollbar-width: none;
+}
+#plugin-rail button {
+  position: relative;
+  width: 100%;
+  height: 44px;
+  color: var(--muted);
+  flex: none;
+}
+#plugin-rail button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+#plugin-rail button[aria-pressed='true'],
+#plugin-rail button[aria-expanded='true'] {
+  color: var(--accent);
+  background: var(--soft);
+}
+#plugin-rail button[aria-pressed='true']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  background: var(--accent);
+}
+#plugin-rail b {
+  position: absolute;
+  right: 2px;
+  top: 4px;
+  background: var(--red);
+  color: var(--panel);
+  border: 1px solid var(--panel);
+  border-radius: 10px;
+  min-width: 17px;
+  padding: 0 3px;
+  font:
+    600 10px/15px 'Segoe UI',
+    sans-serif;
+}
+#plugin-rail > [data-act='plugins'] {
+  border-top: 1px solid var(--faint);
 }

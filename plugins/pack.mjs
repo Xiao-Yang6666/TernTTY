@@ -29,6 +29,10 @@ function pack(manifest, wasm, out, key) {
     ['events.read', 'files.clamav', 'sessions.count', 'docker.containers'].includes(m.capability),
     'unknown capability',
   );
+  assert(
+    m.presentation === undefined || ['panel', 'window'].includes(m.presentation),
+    'invalid presentation',
+  );
   assert(/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(m.version), 'Use major.minor.patch');
   if (m.id.startsWith('tern.'))
     assert.equal(

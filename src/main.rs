@@ -3,6 +3,7 @@ mod appearance;
 mod backup;
 mod docker;
 mod mcp;
+mod plugin_windows;
 mod plugins;
 mod policy;
 mod providers;
@@ -49,8 +50,18 @@ fn err(error: anyhow::Error) -> String {
 }
 
 #[tauri::command]
-fn control(hub: State<Hub>, op: String, data: Value) -> IpcResult<Value> {
-    manage(&hub, &op, data).map_err(err)
+fn control(app: tauri::AppHandle, hub: State<Hub>, op: String, data: Value) -> IpcResult<Value> {
+    let changed = match op.as_str() {
+        "save" => data["device"]["id"].as_str(),
+        "delete" => data["id"].as_str(),
+        _ => None,
+    }
+    .map(str::to_owned);
+    let result = manage(&hub, &op, data).map_err(err)?;
+    if let Some(id) = changed {
+        plugin_windows::device_changed(&app, &id);
+    }
+    Ok(result)
 }
 fn manage(hub: &Hub, op: &str, data: Value) -> Result<Value> {
     let mut app = hub.lock().unwrap();
@@ -217,6 +228,7 @@ async fn open_session(
     let session = terminal::start(target, wsl, &prompt, cols, rows, output, move || {
         let old = state.lock().unwrap().remove(&key);
         drop(old);
+        plugin_windows::disconnected(&app, &key);
         let _ = app.emit("session-end", key);
     })
     .map_err(err)?;
@@ -288,8 +300,13 @@ fn resize(sessions: State<Sessions>, id: String, cols: u16, rows: u16) -> IpcRes
         .map_err(err)
 }
 #[tauri::command]
-async fn close_session(sessions: State<'_, Sessions>, id: String) -> IpcResult<()> {
+async fn close_session(
+    app: tauri::AppHandle,
+    sessions: State<'_, Sessions>,
+    id: String,
+) -> IpcResult<()> {
     let old = sessions.lock().unwrap().remove(&id);
+    plugin_windows::disconnected(&app, &id);
     tauri::async_runtime::spawn_blocking(move || drop(old));
     Ok(())
 }
@@ -466,6 +483,63 @@ fn single_instance() -> Result<Option<std::os::windows::io::OwnedHandle>> {
     }
 }
 
+fn app_commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        plugin_windows::open_plugin_window,
+        plugin_windows::plugin_context,
+        control,
+        startup,
+        backup::backup_unlock,
+        backup::backup_lock,
+        backup::backup_action,
+        appearance::window_style,
+        appearance::import_pack,
+        appearance::export_palette,
+        plugins::plugin_info,
+        plugins::plugin_manage,
+        plugins::plugin_catalog,
+        plugins::run_plugin,
+        plugin_badge,
+        open_session,
+        monitor,
+        tunnel,
+        input,
+        resize,
+        close_session,
+        cancel_listing,
+        files
+    ]
+}
+
+fn with_window_handlers(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder
+        .on_window_event(|win, event| {
+            if win.label() != "main" {
+                if matches!(event, tauri::WindowEvent::Destroyed) {
+                    win.state::<plugin_windows::Windows>().forget(win.label());
+                }
+                return;
+            }
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                win.state::<backup::Vault>().clear();
+                let _ = win.emit("backup-locked", ());
+                let _ = win.hide();
+            }
+        })
+        .invoke_handler({
+            let handler = app_commands();
+
+            move |ipc: tauri::ipc::Invoke| {
+                if !plugin_windows::allowed(ipc.message.webview().label(), ipc.message.command()) {
+                    ipc.resolver.reject("插件窗口不能访问此接口");
+                    return true;
+                }
+                handler(ipc)
+            }
+        })
+}
+
 fn run() -> Result<()> {
     let Some(_instance) = single_instance()? else {
         return Ok(());
@@ -494,7 +568,7 @@ fn run() -> Result<()> {
     }
     let hub = Arc::new(Mutex::new(Backend::new(store)?));
     let transfers = Transfers::default();
-    tauri::Builder::default()
+    with_window_handlers(tauri::Builder::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_autostart::Builder::new()
@@ -506,6 +580,7 @@ fn run() -> Result<()> {
         .manage(hub.clone())
         .manage(Sessions::default())
         .manage(plugins::Jobs::default())
+        .manage(plugin_windows::Windows::default())
         .manage(Listings::default())
         .manage(transfers.clone())
         .setup(move |app| {
@@ -586,37 +661,6 @@ fn run() -> Result<()> {
             });
             Ok(())
         })
-        .on_window_event(|win, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                win.state::<backup::Vault>().clear();
-                let _ = win.emit("backup-locked", ());
-                let _ = win.hide();
-            }
-        })
-        .invoke_handler(tauri::generate_handler![
-            control,
-            startup,
-            backup::backup_unlock,
-            backup::backup_lock,
-            backup::backup_action,
-            appearance::window_style,
-            appearance::import_pack,
-            appearance::export_palette,
-            plugins::plugin_info,
-            plugins::plugin_manage,
-            plugins::plugin_catalog,
-            plugins::run_plugin,
-            plugin_badge,
-            open_session,
-            monitor,
-            tunnel,
-            input,
-            resize,
-            close_session,
-            cancel_listing,
-            files
-        ])
         .build(tauri::generate_context!())?
         .run(|app, event| {
             #[cfg(target_os = "macos")]

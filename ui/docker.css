@@ -1,5 +1,19 @@
-dialog.docker {
-  width: min(1050px, 95vw);
+#plugin-window {
+  height: 100vh;
+  background: var(--panel);
+}
+#plugin-window .heading span {
+  max-width: 55%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--accent);
+  font-size: 13px;
+}
+#plugin-window .heading h2 svg {
+  color: var(--accent);
+  margin-right: 6px;
+  vertical-align: -3px;
 }
 .docker .heading {
   gap: 12px;
@@ -7,14 +21,12 @@ dialog.docker {
 .docker .heading h2 {
   flex: 1;
 }
-.docker .heading select {
-  max-width: 40%;
-}
+
 #docker-body {
   display: grid;
   grid-template-columns: clamp(200px, 24vw, 285px) minmax(0, 1fr);
-  height: min(690px, 74vh);
-  border-top: 1px solid var(--stroke);
+  flex: 1;
+  min-height: 0;
 }
 #docker-body aside,
 #docker-body section {

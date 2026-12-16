@@ -1,21 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
-import { $, $$, btn, device, esc, icon, modal } from './common.js';
+import { $, $$, esc, icon } from './common.js';
 import './docker.css';
 
-export function dockerPanel(tool, targets, selected, valid) {
-  let host = targets.get(selected) || targets.values().next().value;
-  modal.className = 'docker';
-  modal.innerHTML = `<div class="heading"><h2>${icon('Server')} Docker 容器</h2>
-    ${
-      host
-        ? `<select class="push" id="docker-host" aria-label="Docker 设备">${[...targets.values()].map((h) => `<option value="${esc(h.key)}" ${h === host ? 'selected' : ''}>${esc(h.name)}</option>`).join('')}</select>
-    <button class="icon" id="docker-refresh" title="刷新容器" aria-label="刷新容器">${icon('RefreshCw')}</button>`
-        : ''
-    }
-    ${btn('cancel', 'X', '关闭')}</div>
-    ${
-      host
-        ? `<div id="docker-body">
+export function dockerPanel(root, { tool, id, name, access }) {
+  root.className = 'docker';
+  root.innerHTML = `<div class="heading"><h2>${icon('Boxes', 18)} Docker 容器</h2>
+    <span class="push">${esc(name)}</span>
+    <button class="icon" id="docker-refresh" title="刷新容器" aria-label="刷新容器">${icon('RefreshCw')}</button></div>
+    <div id="docker-body">
        <aside><input id="docker-filter" type="search" placeholder="筛选名称、镜像或状态" aria-label="筛选容器">
        <div id="docker-summary"></div><div id="containers"></div></aside>
        <section><div id="docker-meta"></div>
@@ -25,10 +17,7 @@ export function dockerPanel(tool, targets, selected, valid) {
          <button class="icon" id="log-refresh" title="刷新日志" aria-label="刷新日志">${icon('RefreshCw')}</button>
        </div>
        <small role="status" id="docker-status"></small>
-       <pre id="docker-log" tabindex="0"></pre></section></div>`
-        : '<div class="empty">请先连接已授权的 SSH 设备，或在插件中心调整授权。</div>'
-    }`;
-  modal.showModal();
+       <pre id="docker-log" tabindex="0"></pre></section></div>`;
   const body = $('#docker-body');
   if (!body) return;
   const output = $('#docker-log'),
@@ -45,22 +34,19 @@ export function dockerPanel(tool, targets, selected, valid) {
     loaded = false;
   function setBusy(value) {
     busy = value;
-    for (const b of $$('button:not([data-act=cancel]),select', modal)) b.disabled = value;
+    for (const b of $$('button,select', root)) b.disabled = value;
     search.disabled = value || !loaded;
   }
-  async function query(op, params = {}) {
-    if (!valid(host)) throw Error('授权或连接已更改，请重新打开插件');
-    const result = await invoke('run_plugin', {
+  function query(op, params = {}) {
+    return invoke('run_plugin', {
       request: {
         plugin: tool.id,
         revision: tool.revision,
-        id: host.id,
+        id,
         hours: 1,
         docker: { op, ...params },
       },
     });
-    if (!body.isConnected || !modal.open || !valid(host)) throw Error('连接已断开或授权已变更');
-    return result;
   }
   async function job(task) {
     if (busy) return;
@@ -119,7 +105,7 @@ export function dockerPanel(tool, targets, selected, valid) {
     if (current?.id !== c.id) search.value = '';
     current = c;
     drawList();
-    const write = ['all', 'write'].includes(device(host.key)?.access);
+    const write = ['all', 'write'].includes(access);
     const states = new Map([
       ['running', '运行中'],
       ['exited', '已退出'],
@@ -164,23 +150,8 @@ export function dockerPanel(tool, targets, selected, valid) {
     status.textContent = (data.summary.rows || []).map(([k, v]) => k + ' ' + v).join(' · ');
   }
   $('#docker-refresh').onclick = () => job(() => refresh(current?.id));
-  $('#docker-host').onchange = (e) => {
-    host = targets.get(e.target.value);
-    filter.value = '';
-    search.value = '';
-    void job(() => refresh());
-  };
   filter.oninput = drawList;
   search.oninput = renderLogs;
   tail.onchange = $('#log-refresh').onclick = () => job(getLogs);
-  modal.addEventListener(
-    'close',
-    () => {
-      logs = '';
-      body.remove();
-      if (!modal.open && modal.className === 'docker') modal.replaceChildren();
-    },
-    { once: true },
-  );
   void job(() => refresh());
 }

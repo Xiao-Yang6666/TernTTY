@@ -5,7 +5,7 @@ import { save as saveAppearance } from './appearance.js';
 const windows = () => !app.platform || app.platform === 'windows';
 import '@xterm/xterm/css/xterm.css';
 import './style.css';
-import { toolsPanel, toolStatus, resetTools } from './tools.js';
+import { renderRail, resetTools, windowAlerts } from './tools.js';
 import { extensionsPage } from './extensions.js';
 import { loadAppearance, appearancePage, renderWidgets } from './appearance.js';
 import { listen } from '@tauri-apps/api/event';
@@ -88,12 +88,13 @@ export function renderBar() {
 export function renderStatus() {
   const p = app.page === 'term' && active();
   const live = panes().filter((p) => p.ready).length;
+  renderRail();
   $('#status').innerHTML = `${
     p
       ? `<span>${icon('Terminal', 13)}${p.ready ? (p.dev ? 'SSH' : nameOf(p)) : p.state === 'offline' ? '已断开' : '正在连接'}</span><span>${p.term.cols} × ${p.term.rows}</span><span>UTF-8</span>${btn('complete', 'ListFilter', '命令补全 Alt /', '补全', 'text')}`
       : `<span>TernTTY · v${app.version}</span><span>${app.devices.length} 台设备 · ${live} 个活跃会话</span>`
   }
-    <span id="widgets" hidden></span>${toolStatus()}<button data-act="security"><i class="dot ${app.enabled && !app.error ? 'live' : ''}"></i>MCP ${app.error ? '异常' : app.enabled ? '运行中' : '已暂停'}</button>
+    <span id="widgets" hidden></span><i class="push"></i><button data-act="security"><i class="dot ${app.enabled && !app.error ? 'live' : ''}"></i>MCP ${app.error ? '异常' : app.enabled ? '运行中' : '已暂停'}</button>
     <button data-act="approvals">${icon('Bell', 14)}待审批 ${app.queue.length}</button>
     ${btn('settings', 'Settings', '设置')}`;
   renderWidgets();
@@ -469,17 +470,6 @@ async function act(target) {
       render();
       $('#home').scrollTop = 0;
       break;
-    case 'docker': {
-      const tool = app.tools?.find(
-        (t) =>
-          t.enabled && t.capability === 'docker.containers' && t.scopes.includes(active()?.dev?.id),
-      );
-      if (tool) toolsPanel(tool.id);
-      break;
-    }
-    case 'tools':
-      app.drawer === 'tools' ? closePanel() : toolsPanel();
-      break;
     case 'approvals':
       app.drawer === 'queue' ? closePanel() : queuePanel();
       break;
@@ -543,6 +533,7 @@ run(async () => {
   await reload();
 
   home();
+  await listen('plugin-alerts', ({ payload }) => windowAlerts(payload));
   await listen('queue-updated', () => run(poll));
   if (app.firstRun) welcome();
   if (!app.firstRun && !app.background && app.prefs.restore && Array.isArray(app.layout)) {

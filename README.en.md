@@ -38,6 +38,8 @@ Devices are hidden from agents by default. Access levels control queries, file w
 
 ## Backups and plugins
 
+Enabled tools appear in a slim activity bar. Docker opens in a separate window for each device so you can search logs while using the terminal. Right-click a tool to open it in its own window.
+
 Encrypted backups support local storage, WebDAV, OneDrive, Google Drive, GitHub and Gitee. Cloud drives require desktop OAuth configuration. Use private repositories. Restore merges additions and asks about conflicts. SSH passwords, private key contents, MCP tokens and plugin binaries stay out of the archive. Reinstall and authorize plugins separately.
 
 ## Develop
