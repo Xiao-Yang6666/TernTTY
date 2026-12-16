@@ -8,10 +8,21 @@ app="$stage/volume/TernTTY.app"
 resources="$app/Contents/Resources"
 bin="$app/Contents/MacOS"
 mkdir -p release "$bin" "$resources/extensions" "$stage/icon.iconset"
-cp "${CARGO_TARGET_DIR:-target}/release/terntty" "$bin/TernTTY"
+arch=$(uname -m)
+build="${CARGO_TARGET_DIR:-target}"
+swift_opts=(-O)
+if [[ "${TERN_MAC_TARGET:-}" == aarch64-apple-darwin ]]; then
+ arch=arm64
+ build="$build/aarch64-apple-darwin"
+ swift_opts+=(-target arm64-apple-macosx11.0)
+fi
+cp "$build/release/terntty" "$bin/TernTTY"
 cp LICENSE NOTICE "$resources/"
 cp extensions/*.{tern,json,md} "$resources/extensions/"
-swiftc -O packaging/TernVerify.swift -o "$bin/TernVerify"
+swiftc "${swift_opts[@]}" packaging/TernVerify.swift -o "$bin/TernVerify"
+for file in "$bin/TernTTY" "$bin/TernVerify"; do
+ lipo "$file" -verify_arch "$arch"
+done
 for size in 16 32 128 256 512; do
  sips -z "$size" "$size" icons/terntty.png --out "$stage/icon.iconset/icon_${size}x${size}.png" >/dev/null
  double=$((size * 2))
@@ -36,7 +47,7 @@ plutil -lint "$app/Contents/Info.plist"
 for file in "$bin/TernVerify" "$app"; do codesign --force --options runtime --sign "${APPLE_SIGN_IDENTITY:--}" "$file"; done
 codesign --verify --strict --deep "$app"
 ln -s /Applications "$stage/volume/Applications"
-out="release/TernTTY-$version-macOS-$(uname -m).dmg"
+out="release/TernTTY-$version-macOS-$arch.dmg"
 hdiutil create -ov -volname TernTTY -srcfolder "$stage/volume" -format UDZO "$out"
 hdiutil verify "$out"
 if [[ -n "${APPLE_NOTARY_PROFILE:-}" ]]; then
