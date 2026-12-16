@@ -2,16 +2,31 @@ Unicode true
 !include MUI2.nsh
 !include LogicLib.nsh
 !include FileFunc.nsh
+!include nsDialogs.nsh
 Name "TernTTY"
 !ifndef VERSION
-!define VERSION "0.6.5"
+!define VERSION "0.7.0"
 !endif
 !ifdef LAYOUT_TEST
 !define UNKEY "Software\TernTTY\InstallerLayoutTest"
 !else
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\TernTTY"
 !endif
+!ifdef LAYOUT_TEST
+!define RUNKEY "${UNKEY}"
+!define DESKLINK "$INSTDIR\Desktop.lnk"
+!define MENULINK "$INSTDIR\Menu.lnk"
+!else
 !define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
+!define DESKLINK "$DESKTOP\TernTTY.lnk"
+!define MENULINK "$SMPROGRAMS\TernTTY.lnk"
+!endif
+Var DesktopChoice
+Var StartupChoice
+Var DesktopBox
+Var StartupBox
+Var CanRegister
+Var Rollback
 RequestExecutionLevel user
 !ifdef LAYOUT_TEST
 InstallDir "$TEMP\TernTTY-Layout-Test"
@@ -39,12 +54,70 @@ OutFile "..\release\TernTTY-${VERSION}-Windows-x64-Setup.exe"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\TernTTY.exe"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
+Page custom OptionsShow OptionsLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "English"
+
+Function .onInit
+ ReadRegStr $PreviousDir HKCU "${UNKEY}" "InstallLocation"
+ StrCpy $DesktopChoice 1
+ ${If} $PreviousDir != ""
+  IfFileExists "${DESKLINK}" +2
+  StrCpy $DesktopChoice 0
+ ${EndIf}
+ StrCpy $StartupChoice 0
+ StrCpy $CanRegister 1
+ ReadRegStr $0 HKCU "${RUNKEY}" "TernTTY"
+ ${If} $0 != ""
+  ${If} $0 == '"$PreviousDir\TernTTY.exe" --background'
+  ${OrIf} $0 == '"$INSTDIR\TernTTY.exe" --background'
+   StrCpy $StartupChoice 1
+  ${Else}
+   StrCpy $CanRegister 0
+  ${EndIf}
+ ${EndIf}
+ ${GetParameters} $0
+ ${GetOptions} $0 "/DESKTOP=" $1
+ ${If} $1 == "0"
+ ${OrIf} $1 == "1"
+  StrCpy $DesktopChoice $1
+ ${EndIf}
+ ${GetOptions} $0 "/AUTOSTART=" $1
+ ${If} $1 == "0"
+ ${OrIf} $1 == "1"
+  StrCpy $StartupChoice $1
+ ${EndIf}
+FunctionEnd
+
+Function OptionsShow
+ !insertmacro MUI_HEADER_TEXT "快捷方式与启动" "升级时沿用现有选择。"
+ nsDialogs::Create 1018
+ Pop $0
+ ${If} $0 == error
+  Abort
+ ${EndIf}
+ ${NSD_CreateCheckbox} 0 5u 100% 14u "创建桌面快捷方式"
+ Pop $DesktopBox
+ ${NSD_SetState} $DesktopBox $DesktopChoice
+ ${NSD_CreateCheckbox} 0 30u 100% 14u "登录 Windows 时在后台启动 TernTTY"
+ Pop $StartupBox
+ ${NSD_SetState} $StartupBox $StartupChoice
+ ${If} $CanRegister == 0
+  EnableWindow $StartupBox 0
+  ${NSD_CreateLabel} 0 49u 100% 16u "检测到其他位置的同名启动项，将保留原设置。"
+  Pop $0
+ ${EndIf}
+ ${NSD_CreateLabel} 0 74u 100% 32u "开始菜单中始终保留启动入口。MCP 服务是否自动启动由应用设置独立控制。"
+ Pop $0
+FunctionEnd
+Function OptionsLeave
+ ${NSD_GetState} $DesktopBox $DesktopChoice
+ ${NSD_GetState} $StartupBox $StartupChoice
+FunctionEnd
 
 ; $4 is the verified, exited app handle and $2 is its PID. Only reap direct
 ; ssh.exe children born during that process's lifetime (PIDs may be reused).
@@ -115,6 +188,16 @@ Function StopInstalledCopies
  StrCmp $5 "$PreviousDir\TernTTY.exe" 0 close
  IfFileExists "$PreviousDir\portable-data\*.*" close
  stop:
+ System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\TernTTY.Work.$2") p.r6'
+ ${If} $6 != 0
+  System::Call 'kernel32::CloseHandle(p r6)'
+  System::Call 'kernel32::CloseHandle(p r4)'
+  System::Free $1
+  System::Call 'kernel32::CloseHandle(p r0)'
+  MessageBox MB_OK|MB_ICONEXCLAMATION "有未保存的文档或传输任务，请处理后再安装。" /SD IDOK
+  SetErrorLevel 3
+  Abort
+ ${EndIf}
  DetailPrint "正在关闭 $5"
  System::Call 'kernel32::TerminateProcess(p r4, i 0)'
  System::Call 'kernel32::WaitForSingleObject(p r4, i 10000) i.r8'
@@ -154,11 +237,51 @@ Section
  SetErrorLevel 2
  Abort
  ReadRegStr $PreviousDir HKCU "${UNKEY}" "InstallLocation"
+ ClearErrors
+ SetOutPath "$INSTDIR"
+ IfErrors stagingFailed
+ GetTempFileName $Rollback "$INSTDIR"
+ IfErrors stagingFailed
+ Delete "$Rollback"
+ IfErrors stagingFailed
+ CreateDirectory "$Rollback"
+ IfErrors stagingFailed
+ SetOutPath "$Rollback"
+ IfErrors stagingFailed
+ SetOverwrite try
+ File /oname=next.exe "..\target\release\terntty.exe"
+ File /oname=next.dll "..\target\release\WebView2Loader.dll"
+ IfErrors stagingFailed
+ IfFileExists "$Rollback\next.exe" 0 stagingFailed
+ IfFileExists "$Rollback\next.dll" 0 stagingFailed
+ !ifdef LAYOUT_TEST
+ ${GetParameters} $0
+ ${GetOptions} $0 "/FAILSTAGE" $1
+ IfErrors +2
+ Goto stagingFailed
+ !endif
+ SetOutPath "$INSTDIR"
  Call StopInstalledCopies
  !insertmacro checkRunning
- SetOutPath "$INSTDIR"
- File /oname=TernTTY.exe "..\target\release\terntty.exe"
- File "..\target\release\WebView2Loader.dll"
+ ClearErrors
+ IfFileExists "$INSTDIR\TernTTY.exe" 0 +2
+ Rename "$INSTDIR\TernTTY.exe" "$Rollback\old.exe"
+ IfErrors stagingFailed
+ IfFileExists "$INSTDIR\WebView2Loader.dll" 0 +2
+ Rename "$INSTDIR\WebView2Loader.dll" "$Rollback\old.dll"
+ IfErrors restore
+ !ifdef LAYOUT_TEST
+ ${GetParameters} $0
+ ${GetOptions} $0 "/FAILSWAP" $1
+ IfErrors +2
+ Goto restore
+ ClearErrors
+ !endif
+ Rename "$Rollback\next.dll" "$INSTDIR\WebView2Loader.dll"
+ IfErrors restore
+ Rename "$Rollback\next.exe" "$INSTDIR\TernTTY.exe"
+ IfErrors restore
+ SetOverwrite on
  File "..\README.md"
  File "..\LICENSE"
  File "..\NOTICE"
@@ -168,14 +291,27 @@ Section
  File "..\extensions\README.md"
  SetOutPath "$INSTDIR"
  WriteUninstaller "$INSTDIR\Uninstall.exe"
- !ifndef LAYOUT_TEST
- ReadRegStr $0 HKCU "${RUNKEY}" "TernTTY"
- ${If} $PreviousDir != ""
- ${AndIf} $0 == '"$PreviousDir\TernTTY.exe" --background'
-  WriteRegStr HKCU "${RUNKEY}" "TernTTY" '"$INSTDIR\TernTTY.exe" --background'
+ Delete "$Rollback\old.exe"
+ Delete "$Rollback\old.dll"
+ RMDir "$Rollback"
+ ${If} $CanRegister == 1
+  ReadRegStr $0 HKCU "${RUNKEY}" "TernTTY"
+  ${If} $0 == ""
+  ${OrIf} $0 == '"$PreviousDir\TernTTY.exe" --background'
+  ${OrIf} $0 == '"$INSTDIR\TernTTY.exe" --background'
+  ${If} $StartupChoice == 1
+   WriteRegStr HKCU "${RUNKEY}" "TernTTY" '"$INSTDIR\TernTTY.exe" --background'
+  ${Else}
+   DeleteRegValue HKCU "${RUNKEY}" "TernTTY"
+  ${EndIf}
  ${EndIf}
- CreateShortcut "$SMPROGRAMS\TernTTY.lnk" "$INSTDIR\TernTTY.exe"
- CreateShortcut "$DESKTOP\TernTTY.lnk" "$INSTDIR\TernTTY.exe"
+ ${EndIf}
+ CreateShortcut "${MENULINK}" "$INSTDIR\TernTTY.exe"
+ ${If} $DesktopChoice == 1
+  CreateShortcut "${DESKLINK}" "$INSTDIR\TernTTY.exe"
+ ${Else}
+  Delete "${DESKLINK}"
+ ${EndIf}
  WriteRegStr HKCU "${UNKEY}" "DisplayName" "TernTTY"
  WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\TernTTY.exe"
@@ -183,13 +319,34 @@ Section
  WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
  WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
  WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
+ !ifndef LAYOUT_TEST
  ${GetParameters} $0
  ClearErrors
  ${GetOptions} $0 "/UPDATE" $1
  IfErrors +2
  Exec '"$INSTDIR\TernTTY.exe"'
  !endif
+ Goto installed
+ restore:
+ IfFileExists "$Rollback\old.exe" 0 +2
+ Rename "$Rollback\old.exe" "$INSTDIR\TernTTY.exe"
+ IfFileExists "$Rollback\old.dll" 0 +3
+ Delete "$INSTDIR\WebView2Loader.dll"
+ Rename "$Rollback\old.dll" "$INSTDIR\WebView2Loader.dll"
+ stagingFailed:
+ MessageBox MB_OK|MB_ICONSTOP "安装未完成，请检查磁盘空间与目录权限。" /SD IDOK
+ SetErrorLevel 4
+ Abort
+ installed:
 SectionEnd
+Function .onInstFailed
+ StrCmp $Rollback "" 0 +2
+ Return
+ SetOutPath "$TEMP"
+ Delete "$Rollback\next.exe"
+ Delete "$Rollback\next.dll"
+ RMDir "$Rollback"
+FunctionEnd
 Section "Uninstall"
  !ifndef LAYOUT_TEST
  ReadRegStr $PreviousDir HKCU "${UNKEY}" "InstallLocation"

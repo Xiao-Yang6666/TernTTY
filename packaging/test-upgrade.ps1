@@ -46,11 +46,63 @@ try{
     if ($a.ExecutablePath -ne "$dir\ssh.exe" -or $b.ExecutablePath -ne "$other\ssh.exe"){throw "Unexpected child $($a.ExecutablePath) or $($b.ExecutablePath)"}
     $child=Get-Process -Id $a.ProcessId
     $peer=Get-Process -Id $b.ProcessId
-    $p=Start-Process -FilePath "$pwd\target\layout-test.exe" -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
+    $busy=[Threading.Mutex]::new($false,"Local\TernTTY.Work.$($owner.Id)")
+    function Invoke-LayoutTest([string]$options,[int]$expected=0){
+        $result=Start-Process -FilePath "$pwd\target\layout-test.exe" -ArgumentList "/S $options" -WindowStyle Hidden -PassThru -Wait
+        if($result.ExitCode -ne $expected){throw "Installer $options returned $($result.ExitCode), expected $expected"}
+    }
+    Invoke-LayoutTest '/FAILSTAGE' 4
+    if($owner.HasExited){throw 'Failed staging interrupted the old application'}
+    try {Invoke-LayoutTest '' 3}finally{$busy.Dispose()}
+    if($owner.HasExited){throw 'Blocked upgrade interrupted running work'}
+    $p=Start-Process -FilePath "$pwd\target\layout-test.exe" -ArgumentList '/S','/DESKTOP=1','/AUTOSTART=1' -WindowStyle Hidden -PassThru -Wait
     "Test exit $($p.ExitCode), stopped=$($owner.HasExited), bystander alive=$(!$bystander.HasExited), version=$((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion)"
     if ($p.ExitCode -ne 0 -or !$owner.HasExited -or $bystander.HasExited -or (Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash target/release/terntty.exe).Hash){throw 'upgrade test failed'}
     "Child exited=$($child.HasExited); peer still alive=$(!$peer.HasExited)"
     if(!$child.HasExited -or $peer.HasExited){throw 'Child process check failed'}
+    $shell=New-Object -ComObject WScript.Shell
+    function Test-LayoutOptions([bool]$desktop,[string]$run){
+        foreach($link in @("Menu","Desktop")){
+            $path="$dir\$link.lnk"
+            if($link -eq "Desktop" -and !$desktop){
+                if(Test-Path -LiteralPath $path){throw 'Unexpected desktop shortcut'}
+            }elseif($shell.CreateShortcut($path).TargetPath -ne $exe){throw "Invalid $link shortcut"}
+        }
+        if([string](Get-ItemProperty -LiteralPath $key).TernTTY -ne $run){throw 'Unexpected startup registration'}
+    }
+    $expected='"'+$exe+'" --background'
+    Test-LayoutOptions $true $expected
+    Invoke-LayoutTest '/UPDATE'
+    Test-LayoutOptions $true $expected
+    Invoke-LayoutTest '/DESKTOP=0 /AUTOSTART=0'
+    Invoke-LayoutTest '/UPDATE'
+    Test-LayoutOptions $false ''
+    Set-ItemProperty -LiteralPath $key -Name TernTTY -Value 'other'
+    Invoke-LayoutTest '/AUTOSTART=1'
+    Test-LayoutOptions $false 'other'
+    $hash=(Get-FileHash -LiteralPath $exe).Hash
+    Invoke-LayoutTest '/FAILSWAP' 4
+    if((Get-FileHash -LiteralPath $exe).Hash -ne $hash){throw 'Rollback failed'}
+    'Busy check, shortcuts, preferences, unrelated startup and rollback passed'
+    Remove-ItemProperty -LiteralPath $key -Name TernTTY
+    Remove-ItemProperty -LiteralPath $key -Name InstallLocation
+    $fresh=Join-Path $stage 'Fresh setup'
+    Invoke-LayoutTest "/D=$fresh"
+    if(!(Test-Path -LiteralPath "$fresh\Desktop.lnk") -or !(Test-Path -LiteralPath "$fresh\Menu.lnk") -or (Get-ItemProperty -LiteralPath $key).TernTTY){throw "First install defaults failed"}
+    'First install defaults passed'
+    $baseline=Join-Path $pwd 'release\TernTTY-0.6.5-Windows-x64-Portable.zip'
+    if(Test-Path -LiteralPath $baseline){
+        $archive=[IO.Compression.ZipFile]::OpenRead($baseline)
+        try{
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry('TernTTY/TernTTY.exe'),"$fresh\TernTTY.exe",$true)
+        } finally {$archive.Dispose()}
+        $old=(Get-Item -LiteralPath "$fresh\TernTTY.exe").VersionInfo.ProductVersion
+        if($old -notlike '0.6.5*'){throw 'Invalid upgrade baseline'}
+        Invoke-LayoutTest '/UPDATE'
+        if((Get-FileHash -LiteralPath "$fresh\TernTTY.exe").Hash -ne (Get-FileHash target/release/terntty.exe).Hash){throw '0.6.5 upgrade failed'}
+        if($shell.CreateShortcut("$fresh\Desktop.lnk").TargetPath -ne "$fresh\TernTTY.exe"){throw 'Desktop shortcut lost during upgrade'}
+        'Previous 0.6.5 executable replaced in isolated directory'
+    }
     $portable=New-Item -ItemType Directory -Path "$other\portable-data"
     $p=Start-Process -FilePath "$pwd\target\layout-test.exe" -ArgumentList '/S',"/D=$other" -WindowStyle Hidden -PassThru -Wait
     "Portable protection exit $($p.ExitCode), still running=$(!$bystander.HasExited)"

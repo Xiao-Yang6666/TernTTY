@@ -150,15 +150,13 @@ pub fn start(
     device: Option<(Device, String)>,
     wsl: bool,
     prompt: &str,
-    cols: u16,
-    rows: u16,
+    [cols, rows]: [u16; 2],
+    tmux: bool,
     output: Channel<Response>,
-    done: impl FnOnce() + Send + 'static,
+    done: impl FnOnce(i32) + Send + 'static,
 ) -> Result<Session> {
     let cmd = if let Some((dev, secret)) = &device {
-        let mut cmd = ssh::command(dev, secret, true)?;
-        cmd.arg(&dev.host);
-        cmd
+        ssh::interactive(dev, secret, tmux)?
     } else if wsl {
         let path = ssh::executable()
             .parent()
@@ -234,7 +232,11 @@ pub fn start(
         unsafe {
             WaitForSingleObject(monitor.as_raw_handle(), INFINITE);
         }
-        done();
+        let mut code = 0;
+        unsafe {
+            GetExitCodeProcess(monitor.as_raw_handle(), &mut code);
+        }
+        done(code as i32);
     });
     let mut workspace = crate::workspace::Workspace::default();
     workspace.target = device;

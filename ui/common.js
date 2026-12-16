@@ -1,5 +1,10 @@
+import { t, locale } from './locale.js';
 import {
   createElement,
+  Sun,
+  Moon,
+  SunMoon,
+  ArrowLeft,
   ArrowDown,
   Boxes,
   ChartColumn,
@@ -73,6 +78,10 @@ import { invoke } from '@tauri-apps/api/core';
 export const $ = (query, parent = document) => parent.querySelector(query);
 export const $$ = (query, parent = document) => [...parent.querySelectorAll(query)];
 const icons = {
+  Sun,
+  Moon,
+  SunMoon,
+  ArrowLeft,
   ArrowDown,
   Boxes,
   ChartColumn,
@@ -150,7 +159,7 @@ export const esc = (value) =>
 export const icon = (name, size = 16) =>
   createElement(icons[name], { width: size, height: size, 'stroke-width': 1.75 }).outerHTML;
 export const btn = (action, glyph, title, label = '', extra = '') =>
-  `<button type="button" data-act="${action}" title="${esc(title)}" aria-label="${esc(title)}" class="${label ? 'btn' : 'icon'} ${extra}">${glyph ? icon(glyph) : ''}${label}</button>`;
+  `<button type="button" data-act="${action}" title="${esc(t(title))}" aria-label="${esc(t(title))}" class="${label ? 'btn' : 'icon'} ${extra}">${glyph ? icon(glyph) : ''}${t(label)}</button>`;
 export const call = (op, data = {}) => invoke('control', { op, data });
 export const app = {
   devices: [],
@@ -177,10 +186,14 @@ export const bytes = (n) =>
     : n < 1048576
       ? (n / 1024).toFixed(1) + ' KB'
       : (n / 1048576).toFixed(1) + ' MB';
-export const time = (n) => new Date(n * 1000).toLocaleString('zh-CN', { hour12: false });
+export const time = (n) => new Date(n * 1000).toLocaleString(locale(), { hour12: false });
+export const notices = [];
 let timer;
 export function toast(text, failed = false) {
   const el = $('#toast');
+  if (!el) return;
+  notices.unshift({ at: Date.now(), message: String(text).slice(0, 350), failed });
+  if (notices.length > 50) notices.pop();
   el.textContent = String(text);
   el.hidden = false;
   el.classList.toggle('error', failed);
@@ -191,9 +204,9 @@ export const fail = (err) => toast(err?.message || err, true);
 export const modal = $('#modal');
 export function dialog(title, body, confirm, submit, wide = false) {
   modal.className = wide ? 'wide' : '';
-  modal.innerHTML = `<form><div class="heading"><h2>${esc(title)}</h2>${btn('cancel', 'X', '关闭')}</div>
+  modal.innerHTML = `<form><div class="heading"><h2>${esc(t(title))}</h2>${btn('cancel', 'X', '关闭')}</div>
     <div class="formbody">${body}</div>
-    <div class="actions">${btn('cancel', null, '取消', '取消')}<button class="btn primary" type="submit">${esc(confirm)}</button></div></form>`;
+    <div class="actions">${btn('cancel', null, '取消', '取消')}<button class="btn primary" type="submit">${esc(t(confirm))}</button></div></form>`;
   $('form', modal).onsubmit = async (e) => {
     e.preventDefault();
     const submitButton = $('[type=submit]', modal);
@@ -263,7 +276,7 @@ export function closePanel() {
   $('#drawer').innerHTML = '';
 }
 export function field(title, name, value = '', hint = '', type = 'text', required = false) {
-  return `<label>${esc(title)}<input type="${type}" name="${name}" value="${esc(value)}" placeholder="${esc(hint)}" autocomplete="off" ${required ? 'required' : ''}/></label>`;
+  return `<label>${esc(t(title))}<input type="${type}" name="${name}" value="${esc(value)}" placeholder="${esc(hint)}" autocomplete="off" ${required ? 'required' : ''}/></label>`;
 }
 export function segmented(name, selected, options) {
   return `<div class="segment">${Object.entries(options)
@@ -288,7 +301,7 @@ export function actionMenu(anchor, items) {
     .filter(Boolean)
     .map(
       ([action, label, glyph, fn, disabled]) =>
-        `<button role="menuitem" data-${action}="${esc(anchor.dataset.more || '')}" ${disabled ? 'disabled' : ''} class="${action === 'remove' ? 'danger' : ''}">${icon(glyph, 15)}${esc(label)}</button>`,
+        `<button role="menuitem" data-${action}="${esc(anchor.dataset.more || '')}" ${disabled ? 'disabled' : ''} class="${action === 'remove' ? 'danger' : ''}">${icon(glyph, 15)}${esc(t(label))}</button>`,
     )
     .join('');
   anchor.setAttribute('aria-expanded', 'true');

@@ -116,13 +116,20 @@ fn context(app: &AppHandle, plugin: &str, revision: &str, id: Option<&str>) -> R
         .get("prefs")?
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    let theme = prefs["packs"].as_array().and_then(|list| {
-        list.iter()
-            .find(|p| p["kind"] == "theme" && p["id"] == prefs["theme"])
-    });
-    Ok(
-        json!({"tool":info,"id":id,"name":name,"access":access,"total":total,"theme":theme.unwrap_or(&prefs["theme"])}),
-    )
+    let theme = |key: &str| {
+        prefs["packs"]
+            .as_array()
+            .and_then(|list| {
+                list.iter()
+                    .find(|p| p["kind"] == "theme" && p["id"] == prefs[key])
+            })
+            .unwrap_or(&prefs[key])
+    };
+    Ok(json!({
+       "tool":info,"id":id,"name":name,"access":access,"total":total,
+       "theme":theme("theme"),"followSystem":prefs["followSystem"]==true,
+       "lightTheme":theme("lightTheme"),"darkTheme":theme("darkTheme")
+    }))
 }
 #[tauri::command]
 pub async fn plugin_context(
@@ -206,6 +213,15 @@ mod tests {
             )
             .visible(false)
             .build()?;
+            #[cfg(windows)]
+            {
+                ensure!(
+                    crate::appearance::frame(main.clone(), "init".into())
+                        .await
+                        .map_err(anyhow::Error::msg)?
+                );
+                ensure!(!main.is_decorated()?, "window frame did not initialize");
+            }
             let change = serde_json::from_value(json!({"op":"install","id":"sample.overview",
                 "scopes":["window"],"text":include_str!("../extensions/overview.tern")}))?;
             let hub = app.state::<Hub>();
@@ -305,13 +321,24 @@ mod tests {
         for cmd in [
             "control",
             "files",
+            "local_files",
+            "stage_drop",
+            "follow_logs",
+            "stop_follow",
+            "frame",
             "input",
             "open_session",
             "open_plugin_window",
             "plugin_manage",
             "backup_unlock",
+            "export_logs",
+            "terminal_view",
+            "open_http",
+            "work_pending",
+            "quit_confirmed",
         ] {
             assert!(!allowed(&label, cmd));
+            assert!(!allowed("terminal-123", cmd));
             assert!(allowed("main", cmd));
         }
         state.windows.lock().unwrap().insert(label.clone(), binding);

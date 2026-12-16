@@ -1,0 +1,362 @@
+.files-area,
+.file-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  container-type: inline-size;
+}
+.file-bar,
+.file-head,
+.file-foot,
+#crumbs,
+.view-switch,
+.file-head b {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: none;
+}
+.file-bar,
+.file-foot,
+.file-head {
+  padding: 4px 10px;
+}
+.file-head,
+.file-foot {
+  background: var(--chrome);
+  font-size: 11px;
+  color: var(--muted);
+}
+.file-foot {
+  height: 26px;
+  gap: 10px;
+}
+.file-foot button,
+.file-bar button,
+.file-head button {
+  font-size: 12px;
+  flex: none;
+  height: 26px;
+  border-radius: 6px;
+}
+.file-foot button {
+  color: var(--accent);
+  height: 22px;
+}
+.file-foot #transfer,
+.file-head b,
+.file-foot span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.file-head input {
+  height: 27px;
+  padding: 3px 8px;
+  font: 12px var(--mono);
+  background: var(--panel);
+  border: 1px solid transparent;
+}
+.file-head input:focus {
+  border-color: var(--accent);
+}
+.file-head input[type='search'] {
+  width: 24%;
+  font-family: inherit;
+}
+.file-bar .icon,
+.file-head .icon {
+  width: 26px;
+}
+.file-bar button[aria-pressed='true'],
+.file-head button[aria-pressed='true'],
+.file-pane .file:has(input:checked),
+.file-bar button:hover {
+  background: var(--soft);
+  color: var(--accent);
+}
+#crumbs {
+  flex: 1;
+  overflow: auto;
+  scrollbar-width: none;
+  gap: 0;
+  color: var(--muted);
+}
+#crumbs button {
+  max-width: 175px;
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  padding: 0 6px;
+}
+#crumbs button:last-child {
+  color: var(--text);
+  font-weight: 550;
+}
+.view-switch {
+  background: var(--faint);
+  padding: 2px;
+  border-radius: 8px;
+  gap: 1px;
+}
+.view-switch button {
+  height: 22px;
+}
+.file-panes {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+.file-divider {
+  display: none;
+}
+.dual .file-divider {
+  display: block;
+  flex: none;
+  width: 5px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.dual #remote-pane {
+  flex: 0 0 var(--partition, 50%);
+}
+.dual .file-divider:is(:hover, :focus-visible) {
+  background: var(--accent);
+}
+.file[data-diff='仅此侧'] {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.file[data-diff='大小或类型不同'] {
+  box-shadow: inset 3px 0 var(--warm);
+}
+.file-pane.drop {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+#local-pane {
+  border-left: 1px solid var(--stroke);
+}
+#local-message:not(:empty) {
+  padding: 3px 8px;
+  overflow-wrap: anywhere;
+  max-height: 54px;
+  overflow: auto;
+  color: var(--warm);
+}
+#drawer .file-pane .filelist {
+  display: block;
+  scrollbar-width: thin;
+  padding: 4px 7px;
+}
+#drawer .file-pane .file {
+  height: 29px;
+  padding: 0 4px;
+  gap: 5px;
+}
+.file-pane .file button:first-child {
+  overflow: hidden;
+  min-width: 0;
+  height: 27px;
+}
+.file-pane .file .icon {
+  width: 22px;
+  height: 23px;
+}
+.file-pane .file .size {
+  margin-left: auto;
+}
+.file-pane .file .mtime {
+  width: 138px;
+  text-align: right;
+}
+.file-pane .file .pick {
+  width: 18px;
+  display: flex;
+  cursor: pointer;
+}
+.pick input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  margin: auto;
+}
+.file-pane .file:not(:hover, :focus-within, :has(:checked)) .pick {
+  opacity: 0.4;
+}
+#drawer .grid .filelist {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(115px, 1fr));
+  gap: 4px;
+  align-content: start;
+}
+#drawer .grid .file {
+  height: 88px;
+  position: relative;
+  flex-direction: column;
+  gap: 0;
+}
+#drawer .grid .file button:first-child {
+  flex-direction: column;
+  justify-content: center;
+  width: 100%;
+  gap: 5px;
+  font-size: 12px;
+}
+#drawer .grid .file button:first-child svg {
+  width: 28px;
+  height: 28px;
+}
+#drawer .grid .file button:first-child span {
+  max-width: 100%;
+}
+.grid .file .mtime {
+  display: none;
+}
+.grid .file .pick,
+.grid .file .icon {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+}
+.grid .file .pick {
+  left: 2px;
+  top: 4px;
+}
+.grid .file .icon:not(:last-child) {
+  top: 25px;
+}
+.grid .file .size {
+  margin: 0 auto 4px;
+  height: 16px;
+}
+#transfer-center {
+  position: fixed;
+  z-index: 28;
+  bottom: 39px;
+  right: 16px;
+  padding: 10px 14px;
+  background: var(--panel);
+  border-radius: 14px;
+  box-shadow:
+    0 14px 60px #0004,
+    var(--edge);
+  width: min(440px, 90vw);
+}
+.jobs {
+  max-height: 54vh;
+  overflow: auto;
+}
+.job {
+  padding: 8px 4px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12px;
+}
+.job > div {
+  flex: 1;
+  min-width: 0;
+}
+.job small,
+.job strong {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.job small.danger {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.job progress {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--accent);
+}
+#status [data-act='transfers'].busy {
+  color: var(--accent);
+}
+@container (max-width:570px) {
+  .file .mtime {
+    display: none;
+  }
+  .file-head,
+  .file-bar,
+  .file-foot {
+    padding-inline: 5px;
+    gap: 2px;
+  }
+  .file-head input[type='search'] {
+    width: 19%;
+  }
+  .file-foot #transfer {
+    min-width: 0;
+  }
+  .file-bar .btn {
+    padding: 0 5px;
+  }
+}
+@container (max-width:660px) {
+  .dual .file-divider {
+    width: auto;
+    height: 5px;
+    cursor: row-resize;
+  }
+  .file-panes {
+    flex-direction: column;
+  }
+  #local-pane {
+    border-left: 0;
+    border-top: 1px solid var(--stroke);
+  }
+}
+@container (max-width:380px) {
+  .file-head b {
+    font-size: 0;
+  }
+  .file-head .icon {
+    width: 21px;
+  }
+  .file-head input[type='search'] {
+    width: 50px;
+  }
+}
+.file-space {
+  width: 45px;
+  flex: none;
+}
+.grid .file-space {
+  display: none;
+}
+#drawer .file-pane .file .mtime {
+  text-align: right;
+}
+#drawer .file-head input:focus {
+  background: var(--bg);
+}
+#drawer .file button:first-child:has(.lucide-file-text) svg {
+  color: var(--muted);
+}
+.file-head input[type='search']:focus {
+  width: 36%;
+}
+#drawer .file-pane .file .icon svg {
+  width: 15px;
+}
+.prefs select[name='language'] {
+  width: auto;
+}
+@container (max-width:405px) {
+  .file-bar .icon {
+    width: 24px;
+  }
+  .file-bar .btn {
+    font-size: 0;
+    gap: 0;
+  }
+  .file-foot #transfer {
+    font-size: 10px;
+  }
+}

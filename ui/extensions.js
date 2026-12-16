@@ -12,7 +12,15 @@ import {
   toast,
   field,
 } from './common.js';
-import { save, installed, catalog, defaults, preview, appearancePage } from './appearance.js';
+import {
+  uiTheme,
+  save,
+  installed,
+  catalog,
+  defaults,
+  preview,
+  appearancePage,
+} from './appearance.js';
 import { parsePack, widgets } from './extension-api.js';
 import { resetTools, toolsPanel, toolGlyph } from './tools.js';
 import { renderStatus } from './app.js';
@@ -195,7 +203,10 @@ function remove(p) {
       await save({
         packs: installed().filter((item) => item.id !== p.id),
         widgets: prefs.widgets.filter((id) => id !== p.id),
+        followSystem: prefs.followSystem,
         theme: prefs.theme === p.id ? defaults.theme : prefs.theme,
+        lightTheme: prefs.lightTheme === p.id ? defaults.lightTheme : prefs.lightTheme,
+        darkTheme: prefs.darkTheme === p.id ? defaults.darkTheme : prefs.darkTheme,
         terminalTheme: prefs.terminalTheme === p.id ? 'match' : prefs.terminalTheme,
       });
       refresh();
@@ -243,7 +254,7 @@ function row(p, discover) {
     theme = p.kind === 'theme';
   const builtin = !tool && p.id.startsWith('tern.');
   const enabled = tool ? p.enabled : app.prefs.widgets.includes(p.id);
-  const using = theme && [app.prefs.theme, app.prefs.terminalTheme].includes(p.id);
+  const using = theme && [uiTheme().id, app.prefs.terminalTheme].includes(p.id);
   const glyph = theme ? 'LayoutGrid' : !tool ? 'Clock3' : toolGlyph(p);
   const meta = p.broken
     ? '包损坏 · 请卸载后重新安装'

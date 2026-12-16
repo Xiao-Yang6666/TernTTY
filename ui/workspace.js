@@ -16,6 +16,7 @@ import {
   address,
 } from './common.js';
 import { active, panes, selectTab } from './sessions.js';
+import { applyDock } from './commands.js';
 import { dockerPanel } from './docker.js';
 import { save } from './appearance.js';
 import { openFiles } from './files.js';
@@ -51,9 +52,22 @@ function watch(p) {
   p.channel = channel;
   p.watchId = p.id;
   p.sample = null;
+  p.cpuSamples = [];
   channel.onmessage = (value) => {
     if (p.channel !== channel || p !== watching) return;
+    if (Number.isFinite(value.cpu)) {
+      p.cpuSamples.push(Math.max(0, Math.min(value.cpu, 100)));
+      if (p.cpuSamples.length > 12) p.cpuSamples.shift();
+    } else p.cpuSamples.length = 0;
+    const now = performance.now();
+    if (Number.isFinite(value.rx) && Number.isFinite(p.sample?.rx)) {
+      const seconds = Math.max(0.01, (now - p.lastRead) / 1000);
+      value.up = Math.max(0, (value.tx - p.sample.tx) / seconds);
+      value.down = Math.max(0, (value.rx - p.sample.rx) / seconds);
+    }
+    p.lastRead = now;
     p.sample = value;
+    if ($('.metric-card')) detailMetrics(p);
     drawReadings(p);
   };
   invoke('monitor', { id: p.id, enabled: true, channel }).catch(() =>
@@ -61,6 +75,30 @@ function watch(p) {
   );
 }
 
+// Keep the graph on a fixed 0–100% scale. Switching connections starts a fresh series.
+function cpuGraph(series) {
+  const points = series
+    .map((n, i) => [(i * 44) / (series.length - 1), 15 - n * 0.14].join(','))
+    .join(' ');
+  return (
+    '<svg aria-hidden="true" class="trend" viewBox="0 0 44 16"><polygon points="0,16 ' +
+    points +
+    ' 44,16" fill="currentColor" opacity=".13"/><polyline points="' +
+    points +
+    '" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" fill="none"/></svg>'
+  );
+}
+function detailMetrics(p) {
+  const el = $('.metric-card'),
+    m = p.sample;
+  if (!el || !m) return;
+  const gb = (k) => (k / 1048576).toFixed(1);
+  const speed = (v) => (Number.isFinite(v) ? (v / 1048576).toFixed(2) + ' MiB/s' : '—');
+  const uptime = Number.isFinite(m.uptime)
+    ? Math.floor(m.uptime / 86400) + ' 天 ' + Math.floor((m.uptime % 86400) / 3600) + ' 小时'
+    : '—';
+  el.innerHTML = `<strong>${esc(m.os || p.dev.name)}</strong><small>已运行 ${uptime}</small><span>CPU</span><b>${p.cpuSamples?.length > 1 ? cpuGraph(p.cpuSamples) : ''} ${m.cpu ?? '—'}%</b><span>内存</span><b>${gb(m.memory)} / ${gb(m.total)} GiB</b><span>根分区</span><b>${gb(m.disk)} / ${gb(m.capacity)} GiB</b><span>网络</span><b>↑ ${speed(m.up)}　↓ ${speed(m.down)}</b><span>SSH 往返</span><b>${m.latency == null ? '—' : Number(m.latency) + ' ms'}</b>`;
+}
 function drawReadings(p) {
   const el = $('#readings');
   if (!el || p !== active()) return;
@@ -73,11 +111,52 @@ function drawReadings(p) {
     el.innerHTML = btn('metrics-retry', 'RefreshCw', m.error + ' · 点击重试', '指标不可用', 'text');
     return;
   }
+  el.tabIndex = 0;
+  el.setAttribute('role', 'button');
+  el.title = '性能详情';
+  el.onkeydown = (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      el.click();
+    }
+  };
+  el.onclick = () => {
+    if ($('.metric-card')) return $('.metric-card').remove();
+    if (!p.sample || p.sample.error) return;
+    const card = document.createElement('div');
+    card.className = 'metric-card';
+    $('#instruments').append(card);
+    detailMetrics(p);
+    card.style.left =
+      Math.max(8, Math.min(innerWidth - card.offsetWidth - 10, el.getBoundingClientRect().left)) +
+      'px';
+    card.style.top = el.getBoundingClientRect().bottom + 9 + 'px';
+  };
   const unit = (k) => (k / 1048576).toFixed(1) + ' GB';
-  const meter = (name, glyph, value, title) =>
-    `<span title="${esc(title)}">${icon(glyph, 14)}${name}<b>${value == null ? '—' : value + '%'}</b><i><em style="width:${value || 0}%"></em></i></span>`;
+  const meter = (name, glyph, value, title, samples = []) => {
+    const percent = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : null;
+    const trend = samples.length > 1;
+    const detail = trend
+      ? title + ' · 最近 ' + samples.length + ' 次采样 · 峰值 ' + Math.max(...samples) + '%'
+      : title;
+    const chart = trend
+      ? cpuGraph(samples)
+      : '<i><em style="width:' + (percent || 0) + '%"></em></i>';
+    return (
+      '<span title="' +
+      esc(detail) +
+      '">' +
+      icon(glyph, 14) +
+      name +
+      '<b>' +
+      (percent == null ? '—' : percent + '%') +
+      '</b>' +
+      chart +
+      '</span>'
+    );
+  };
   el.innerHTML =
-    meter('CPU', 'Cpu', m?.cpu, '处理器占用') +
+    meter('CPU', 'Cpu', m?.cpu, '处理器占用', p.cpuSamples) +
     meter(
       '内存',
       'MemoryStick',
@@ -134,11 +213,18 @@ export function showDocker(tool, p) {
       tool,
       id: p.id,
       name: p.dev.name,
+      deviceId: p.dev.id,
+      stars: () => app.prefs['docker-stars']?.[p.dev.id] || [],
+      saveStars: (items) =>
+        run(() => save({ 'docker-stars': { ...app.prefs['docker-stars'], [p.dev.id]: items } })),
+      restore: p.restoreDocker,
       access: device(p.dev.id).access,
     });
   }
+  p.restoreDocker = null;
   $('#drawer').append(p.docker.root);
   p.docker.onAttach();
+  app.cancelPanel = p.docker.onAttach.detach;
   p.term.focus();
 }
 export function forgetDocker() {
@@ -174,6 +260,15 @@ function keepPanelVisible() {
 window.addEventListener('resize', keepPanelVisible);
 new ResizeObserver(keepPanelVisible).observe($('#dock-stack'));
 function initDock(dock) {
+  if (!dock.dataset.initialized) {
+    dock.dataset.initialized = '1';
+    if (dock.id === 'dock') {
+      for (const key of ['--dock-width', '--dock-height']) {
+        const size = Number(localStorage.getItem(key));
+        if (size >= 198 && size < 8192) $('#desk').style.setProperty(key, size + 'px');
+      }
+    }
+  }
   const desk = $('#desk');
   dock.onmousedown = (e) => {
     if (e.button === 0) e.preventDefault();
@@ -211,9 +306,19 @@ function initDock(dock) {
     };
     dock.onlostpointercapture = () => {
       dock.onpointermove = null;
+      for (const key of ['--dock-width', '--dock-height']) {
+        const value = parseFloat(desk.style.getPropertyValue(key));
+        if (value) localStorage.setItem(key, value);
+      }
     };
   };
 }
+document.addEventListener('pointerdown', (e) => {
+  if (!e.target.closest('#readings,.metric-card')) $('.metric-card')?.remove();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') $('.metric-card')?.remove();
+});
 let shown;
 export function syncWorkspace() {
   const p = app.page === 'term' ? active() : null;
@@ -270,6 +375,20 @@ export function syncWorkspace() {
     ['files', 'tunnels', 'tools', 'docker'].includes(app.drawer)
   )
     closePanel();
+  if (valid && !app.drawer && p.restorePanel) {
+    const panel = p.restorePanel;
+    delete p.restorePanel;
+    if (panel === 'files')
+      run(() =>
+        openFiles(remote).finally(() => {
+          if (active() === p) applyDock(p);
+        }),
+      );
+    if (panel === 'docker' && docker) showDocker(docker, p);
+    if (panel === 'tunnels') showTunnels(p);
+    if (app.drawer) applyDock(p);
+    return;
+  }
   if (valid && !app.drawer && p.panel === undefined && app.prefs.autoFiles === true) {
     p.panel = 'files';
     run(() => openFiles(remote));

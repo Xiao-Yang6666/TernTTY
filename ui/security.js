@@ -1,3 +1,4 @@
+import { t } from './locale.js';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { UserAttentionType } from '@tauri-apps/api/window';
 import {
@@ -84,8 +85,37 @@ export function editPolicy(dev) {
     }
   };
 }
+export function setupSearch() {
+  const input = $('#setting-search');
+  const words = {
+    general:
+      '语言 缩放 高对比度 更新 开机 自启 启动 重连 引导 终端 快捷键 诊断 补全 文件 隧道 性能 startup update keyboard',
+    appearance: '主题 字体 配色 自动深色 外观 命令行 光标 美化 theme font dark',
+    extensions: '插件 安装 Docker plugin',
+    commands: '命令 补全 本地 shell',
+    backup: '备份 云盘 加密 恢复 定时 WebDAV Github Gitee Google Microsoft backup',
+    connect: 'MCP 接入 令牌 端口 HTTP stdio token',
+    policy: '内置 规则 允许 审批 过滤 policy',
+    audit: '操作 历史 审核 记录 audit',
+  };
+  const tabs = $$('.subtabs [data-act^=sec-]');
+  input.oninput = () => {
+    const q = input.value.trim().toLowerCase();
+    for (const b of tabs)
+      b.hidden = !(b.textContent + ' ' + words[b.dataset.act.slice(4)]).toLowerCase().includes(q);
+    for (const row of $$('.prefs .pref')) row.hidden = !row.textContent.toLowerCase().includes(q);
+    input.setAttribute('aria-invalid', String(tabs.every((b) => b.hidden)));
+  };
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter') tabs.find((b) => !b.hidden)?.click();
+    if (e.key === 'Escape') {
+      input.value = '';
+      input.oninput();
+    }
+  };
+}
 export function securityPage() {
-  return `<div class="page"><div class="page-title"><h1>设置</h1><div class="push">${app.security === 'connect' ? switcher() : ''}</div></div>
+  return `<div class="page"><div class="page-title"><h1>${t('设置')}</h1><input id="setting-search" type="search" placeholder="${t('搜索设置')}" aria-label="搜索设置"><div class="push">${app.security === 'connect' ? switcher() : ''}</div></div>
     <div class="subtabs">${Object.entries({
       general: '通用',
       appearance: '外观',

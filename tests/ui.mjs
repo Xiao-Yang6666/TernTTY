@@ -47,7 +47,7 @@ try {
             return 1;
           }
           if (cmd === 'check_update')
-            return { version: '0.6.6', signed: true, install: true, notes: '<b>New</b>' };
+            return { version: '0.7.1', signed: true, install: true, notes: '<b>New</b>' };
           if (cmd === 'download_update') return '';
           if (cmd === 'install_update') throw Error('unexpected install');
           if (cmd === 'startup') return args.enabled ?? false;
@@ -103,7 +103,7 @@ try {
                 ],
                 tools,
                 folders: [],
-                version: '0.6.5',
+                version: '0.7.0',
                 queue: [],
                 prefs: {},
               };

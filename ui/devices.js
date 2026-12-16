@@ -1,3 +1,4 @@
+import { palettes } from './appearance.js';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
   $,
@@ -78,6 +79,16 @@ function editGroup(parent = '', original = null) {
   input.maxLength = 48;
   input.select();
 }
+export function environmentBadge(dev) {
+  const value = dev?.environment;
+  return ['dev', 'test', 'prod'].includes(value)
+    ? '<em class="env ' +
+        value +
+        '">' +
+        { dev: '开发', test: '测试', prod: '生产' }[value] +
+        '</em>'
+    : '';
+}
 export function addDevice(group = '', manual = false, preset = null) {
   const dev = preset || {
     name: '',
@@ -101,15 +112,29 @@ export function addDevice(group = '', manual = false, preset = null) {
     <section id="manual" class="formsection">
       <div class="pair host">${field('主机地址', 'host', dev.host, 'IP、域名或别名', 'text', true)}${field('端口', 'port', dev.port || '', '自动', 'number')}</div>
       <div class="pair">${field('设备名称', 'name', dev.name, '默认使用主机地址')}${choices(dev.group)}</div>
+      <label>环境标记</label>${segmented('environment', dev.environment || '', { '': '无', dev: '开发', test: '测试', prod: '生产' })}
       <label>登录方式</label>${segmented('auth', dev.auth, authLabels)}
       ${field('用户名', 'user', dev.user, defaults ? '使用 SSH 配置' : '例如 ubuntu')}
-      <div data-auth="password">${secret('password', '登录密码', 'password')}<small>密码由 Windows 加密保存在本机。</small></div>
+      <div data-auth="password">${secret('password', '登录密码', 'password')}<small>密码由系统加密保存在本机。</small></div>
       <div data-auth="key" class="formsection"><div class="line bottom">${field('私钥文件', 'key', dev.key, '选择本机私钥文件')}${btn('pick-key', 'FolderOpen', '选择私钥文件')}</div>${secret('passphrase', '私钥口令（可选）', 'key')}</div>
       <div data-auth="agent"><small>使用本机 SSH Agent 中已加载的密钥。</small></div>
       <div data-auth="config"><small>按主机别名使用系统 SSH 配置。用户名和端口留空时沿用配置。</small>
         ${existing && (dev.key || dev.saved) ? field('已指定的私钥', 'configKey', dev.key) + secret('configSecret', '登录密码或口令', 'config') : ''}</div>
       ${dev.saved && dev.auth !== 'password' ? '<label class="check" id="forget"><input type="checkbox" name="forget">移除已保存的口令</label>' : ''}
-      <details ${dev.jump ? 'open' : ''}><summary>高级设置</summary>${field('跳板机', 'jump', dev.jump, 'SSH 别名或 user@host:port')}</details>
+      <details ${dev.jump ? 'open' : ''}><summary>高级设置</summary>${field('跳板机', 'jump', dev.jump, 'SSH 别名或 user@host:port')}
+       <div class="pair"><label>连接超时（秒）<input name="timeout" type="number" min="3" max="120" required value="${dev.timeout || 12}"></label><label>保活间隔（秒）<input name="keepalive" type="number" min="5" max="300" required value="${dev.keepalive || 25}"></label></div>
+       <div class="pair"><label>终端字号<input name="font_size" type="number" min="10" max="28" placeholder="跟随全局" value="${dev.font_size || ''}"></label><label>终端配色<select name="color_scheme"><option value="">跟随全局</option>${palettes()
+         .map(
+           (p) =>
+             '<option value="' +
+             esc(p.id) +
+             '" ' +
+             (p.id === dev.color_scheme ? 'selected' : '') +
+             '>' +
+             esc(p.name) +
+             '</option>',
+         )
+         .join('')}</select></label></div></details>
     </section>
     ${chooseSource ? '<section id="config-picker" class="formsection" hidden></section>' : ''}
     `,
@@ -126,8 +151,10 @@ export function addDevice(group = '', manual = false, preset = null) {
         return;
       }
       const data = { ...dev };
-      for (const name of ['host', 'name', 'user', 'auth', 'jump', 'group'])
+      for (const name of ['host', 'name', 'user', 'auth', 'jump', 'group', 'environment'])
         data[name] = form.get(name).trim();
+      for (const key of ['timeout', 'keepalive', 'font_size']) data[key] = Number(form.get(key));
+      data.color_scheme = form.get('color_scheme');
       data.name ||= data.host;
       data.port = Number(form.get('port'));
       data.key = (form.get(data.auth === 'config' ? 'configKey' : 'key') || '').trim();
@@ -269,7 +296,7 @@ export function tree() {
   function entry(dev, depth = 0, at = 0) {
     const live = sessionIds.has(dev.id);
     return `<div class="side-device" data-id="${dev.id}" style="--depth:${depth}" draggable="true">
-      <button data-act="connect" title="${esc(address(dev))}"><i class="dot ${live ? 'live' : ''}"></i><span>${esc(dev.name)}</span>
+      <button data-act="connect" title="${esc(address(dev))}"><i class="device-mark ${live ? 'connected' : ''}">${icon('Server', 16)}</i><span>${esc(dev.name)}</span>${environmentBadge(dev)}
       <small>${esc(address(dev) === dev.name ? 'SSH' : address(dev))}</small></button>
       <small class="last">${live ? '返回会话' : at ? when(at) : ''}</small>
       <div class="row-actions">
@@ -286,7 +313,7 @@ export function tree() {
     if (dev) return entry(dev, 0, item.at);
     if (!['@local', '@wsl'].includes(item.id)) return '';
     return `<div class="side-device" style="--depth:0"><button data-act="resume" data-key="${item.id}">
-      <i class="dot ${sessionIds.has(item.id) ? 'live' : ''}"></i><span>${item.id === '@wsl' ? 'WSL' : app.platform && app.platform !== 'windows' ? '本地终端' : 'PowerShell'}</span><small>本地</small>
+      <i class="device-mark local ${sessionIds.has(item.id) ? 'connected' : ''}">${icon('SquareTerminal', 16)}</i><span>${item.id === '@wsl' ? 'WSL' : app.platform && app.platform !== 'windows' ? '本地终端' : 'PowerShell'}</span><small>本地</small>
     </button><small>${sessionIds.has(item.id) ? '返回会话' : when(item.at)}</small></div>`;
   }
   function branch(parent, depth, matchParent) {
@@ -319,6 +346,8 @@ export function tree() {
   const recent = app.listMode === 'recent' && !query && !app.starsOnly;
   $('[data-act=recent]').classList.toggle('selected', recent);
   $('[data-act=devices]').classList.toggle('selected', !recent);
+  $('[data-act=recent]').setAttribute('aria-pressed', recent);
+  $('[data-act=devices]').setAttribute('aria-pressed', !recent);
   root.innerHTML = recent
     ? app.recent.map(recentRow).join('') || '<p class="empty">还没有最近连接</p>'
     : branch('', 0, false).html ||

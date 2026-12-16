@@ -2,7 +2,7 @@ import { openDocument } from './document.js';
 import { sameTarget } from './workspace.js';
 import { openTarget } from './sessions.js';
 import { invoke, Channel } from '@tauri-apps/api/core';
-import { open, save } from '@tauri-apps/plugin-dialog';
+import { fileRow, setupFiles, markup, fileState, recordLocation } from './file-panes.js';
 import {
   $,
   $$,
@@ -16,9 +16,7 @@ import {
   device,
   esc,
   field,
-  icon,
   panel,
-  time,
   toast,
 } from './common.js';
 let current;
@@ -50,6 +48,7 @@ const valid = (name) => {
   return name;
 };
 async function request(ctx, op, path, options = {}) {
+  if (!['read', 'write'].includes(op)) ctx.check();
   const progress = new Channel();
   progress.onmessage = (n) => {
     if (visible(ctx) && $('#transfer')) $('#transfer').textContent = '传输中 · ' + bytes(n);
@@ -58,24 +57,50 @@ async function request(ctx, op, path, options = {}) {
     invalidate(ctx.dev);
   return invoke('files', { request: { device: ctx.dev.id, op, path, ...options }, progress });
 }
-function row(entry, i) {
-  return `<div class="file" data-entry="${i}">
-    <button data-act="fs-open" title="${esc(entry.name)} · ${entry.mode} · ${time(entry.time)}">${icon(entry.link ? 'Link2' : entry.dir ? 'Folder' : 'FileText')}<span>${esc(entry.name)}</span></button>
-    <small>${entry.dir ? '' : bytes(entry.size)}</small>${entry.dir ? '' : btn('fs-download', 'Download', '下载')}${btn('fs-more', 'Ellipsis', '更多文件操作')}</div>`;
+export function refreshDirectory(dev, path, upload, state) {
+  if (upload) invalidate(dev);
+  const ctx = current;
+  if (!upload && state.local) {
+    if (visible(ctx) && ctx.state === state) {
+      if (ctx.unchanged()) void ctx.browse(state.local.path);
+    } else state.local = null;
+  }
+  if (
+    upload &&
+    visible(ctx) &&
+    ctx.unchanged() &&
+    sameTarget(ctx.dev, dev) &&
+    ctx.path === path &&
+    !ctx.loading
+  )
+    void openFiles(dev, path);
 }
-function drawFiles(ctx) {
+export function followDirectory(pane, path) {
+  pane.cwd = path;
+  clearTimeout(pane.followTimer);
+  pane.followTimer = setTimeout(() => {
+    if (
+      visible(current) &&
+      pane === app.current?.active &&
+      pane.files?.follow &&
+      current.unchanged() &&
+      pane.dev?.id === current.dev.id &&
+      current.path !== path
+    )
+      void openFiles(current.dev, path);
+  }, 180);
+}
+export function drawFiles(ctx) {
   if (!visible(ctx)) return;
   const list = $('.filelist');
   if ($('[data-act=fs-more][aria-expanded=true]', list)) $('.action-menu')?.dismiss();
   const q = $('#file-filter').value.toLowerCase();
-  const filtered = ctx.list
-    .map((entry, index) => ({ entry, index }))
-    .filter((item) => item.entry.name.toLowerCase().includes(q));
+  const filtered = ctx.rows(ctx.list, q);
   $('#file-count').textContent = filtered.length + ' 项';
   const savedTop = list.scrollTop;
   const rows = filtered
     .slice(0, ctx.limit)
-    .map(({ entry, index }) => row(entry, index))
+    .map(({ entry, index }) => fileRow(entry, index))
     .join('');
   list.innerHTML =
     rows +
@@ -96,23 +121,32 @@ function drawFiles(ctx) {
       }
     }
   }
+  for (const check of $$('input[type=checkbox]', list))
+    check.disabled = !$('#list-progress').hidden;
   list.scrollTop = savedTop;
+  ctx.selection();
 }
 function cancel(ctx) {
   if (!ctx || ctx.cancelled) return;
   if ($('.filelist [aria-expanded=true]')) $('.action-menu')?.dismiss();
+  ctx.clean?.();
   ctx.cancelled = true;
   clearInterval(ctx.timer);
   ctx.finish?.();
   if (ctx.loading) invoke('cancel_listing', { ticket: ctx.ticket }).catch(() => {});
 }
-export async function openFiles(dev, path = locations.get(dev?.id) || '.') {
+export async function openFiles(
+  dev,
+  path = app.current?.active?.files?.path || locations.get(dev?.id) || '.',
+  historyIndex,
+) {
   if (!dev) return;
   const previous = visible(current) && current?.dev.id === dev.id ? current : null;
   const cached = cache.get(keyFor(dev, path));
   const fallback = cached || previous?.snapshot;
   const ctx = {
     dev,
+    state: fileState(dev),
     path,
     requested: path,
     ticket: crypto.randomUUID(),
@@ -128,18 +162,26 @@ export async function openFiles(dev, path = locations.get(dev?.id) || '.') {
   const query = samePath ? $('#file-filter')?.value || '' : '';
   const scroll = samePath ? $('.filelist')?.scrollTop || 0 : 0;
   app.drawer = 'files';
-  panel(
-    '文件 · ' + dev.name,
-    `<div class="file-tools"><div class="toolbar">${btn('fs-up', 'ArrowUp', '返回上级目录')}<input id="path" aria-label="远程目录" value="${esc(path)}">${btn('fs-refresh', 'RefreshCw', '刷新')}</div>
-      <div class="toolbar">${btn('fs-upload', 'Upload', '上传文件', '上传')}${btn('fs-mkdir', 'FolderPlus', '新建目录')}${btn('fs-new', 'FilePlus2', '新建文件')}<span class="muted push" id="file-count"></span></div>
-      <div class="searchbox file-search">${icon('Search', 14)}<input id="file-filter" value="${esc(query)}" placeholder="筛选当前目录"></div></div>
-      <div id="list-progress" role="status"></div>
-      <div class="filelist"></div><div class="panel-bottom" id="transfer">SFTP · ${esc(dev.host)}</div>`,
-  );
+  panel('文件 · ' + dev.name, markup());
   current = ctx;
+  $('#file-filter').value = query;
+  setupFiles(ctx);
   app.cancelPanel = () => cancel(ctx);
   const updatePath = () => {
     $('#path').value = ctx.path;
+    if (!ctx.loading && !ctx.failed) {
+      if (ctx.state.path !== ctx.path) ctx.state.remotePick = new Set();
+      else
+        ctx.state.remotePick = new Set(
+          ctx.list
+            .filter((e) => !e.dir && !e.link && ctx.state.remotePick?.has(e.name))
+            .map((e) => e.name),
+        );
+      ctx.state.path = ctx.path;
+      if (historyIndex !== undefined) ctx.state.index = historyIndex;
+      recordLocation(ctx.state, ctx.path);
+    }
+    ctx.crumbs();
     $('[data-act=fs-up]').disabled = !ctx.path.startsWith('/') || ctx.path === '/';
   };
   updatePath();
@@ -165,6 +207,7 @@ export async function openFiles(dev, path = locations.get(dev?.id) || '.') {
   if (cached && !previous && performance.now() - cached.saved < 5_000) {
     ctx.loading = false;
     status.hidden = true;
+    updatePath();
     setLocked(false);
     drawFiles(ctx);
     return;
@@ -256,22 +299,10 @@ export async function openFiles(dev, path = locations.get(dev?.id) || '.') {
     clearInterval(ctx.timer);
   }
 }
-async function transfer(ctx, op, path, params) {
-  if ($('#transfer')) $('#transfer').textContent = '正在传输…';
-  try {
-    const result = await request(ctx, op, path, params);
-    toast('传输完成 · ' + bytes(result.size));
-    if (op === 'upload') {
-      invalidate(ctx.dev);
-      if (visible(ctx)) openFiles(ctx.dev, ctx.path);
-    }
-  } finally {
-    if (visible(ctx) && $('#transfer')) $('#transfer').textContent = 'SFTP · ' + ctx.dev.host;
-  }
-}
 export async function fileAction(action, target) {
   const ctx = current;
-  if (!ctx) return;
+  if (!visible(ctx) || !target.isConnected) return;
+  if ((await ctx.handle(action, target)) !== false || !visible(ctx)) return;
   const { dev, path, list } = ctx;
   const entry = list?.[target.closest('[data-entry]')?.dataset.entry];
   const source = entry && pathJoin(ctx.displayPath, entry.name);
@@ -336,6 +367,9 @@ export async function fileAction(action, target) {
           toast('已复制路径');
         },
       ],
+      ['name', '复制文件名', 'FileText', () => navigator.clipboard.writeText(entry.name)],
+      !entry.dir &&
+        item('save-as', '另存为…', 'Download', () => ctx.send(false, [list.indexOf(entry)], true)),
       stale &&
         !ctx.loading && [
           'retry',
@@ -386,18 +420,10 @@ export async function fileAction(action, target) {
     toast('请在目录加载完成后操作');
     return;
   }
+  ctx.check();
   switch (action) {
-    case 'fs-upload': {
-      const local = await open({ multiple: false });
-      if (local)
-        await transfer(ctx, 'upload', pathJoin(path, valid(local.split(/[\\/]/).pop())), { local });
-      break;
-    }
-    case 'fs-download': {
-      const local = await save({ defaultPath: entry.name });
-      if (local) await transfer(ctx, 'download', source, { local });
-      break;
-    }
+    case 'fs-download':
+      return ctx.send(false, [list.indexOf(entry)]);
     case 'fs-new':
     case 'fs-mkdir': {
       const folder = action === 'fs-mkdir';

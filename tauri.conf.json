@@ -1,6 +1,6 @@
 {
   "productName": "TernTTY",
-  "version": "0.6.5",
+  "version": "0.7.0",
   "identifier": "app.ssh-as.desktop",
   "build": {
     "frontendDist": "dist"
@@ -14,7 +14,6 @@
         "height": 850,
         "minWidth": 920,
         "minHeight": 600,
-        "theme": "Dark",
         "backgroundColor": "#101219"
       }
     ],

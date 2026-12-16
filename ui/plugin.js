@@ -9,7 +9,7 @@ import { dockerPanel } from './docker.js';
 import { result } from './tool-view.js';
 
 const root = $('#plugin-window');
-function applyTheme(theme) {
+function applyTheme(theme, auto = false) {
   const pack =
     typeof theme === 'object' && theme
       ? validatePack(theme)
@@ -22,7 +22,7 @@ function applyTheme(theme) {
     '--ink',
     contrast(pack.ui.accent, '#101319') > contrast(pack.ui.accent, '#ffffff') ? '#101319' : '#fff',
   );
-  invoke('window_style', { light: pack.mode === 'light' }).catch(() => {});
+  invoke('window_style', { light: auto ? null : pack.mode === 'light' }).catch(() => {});
 }
 function standard(ctx) {
   const { tool, id, name } = ctx;
@@ -90,7 +90,18 @@ document.addEventListener('click', (e) => {
 });
 async function start() {
   const ctx = await invoke('plugin_context');
-  applyTheme(ctx.theme);
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  const sync = () =>
+    applyTheme(
+      ctx.followSystem
+        ? dark.matches
+          ? ctx.darkTheme || 'tern.lagoon'
+          : ctx.lightTheme || 'tern.paper'
+        : ctx.theme,
+      ctx.followSystem,
+    );
+  if (ctx.followSystem) dark.addEventListener('change', sync);
+  sync();
   if (ctx.tool.capability === 'docker.containers') dockerPanel(root, ctx);
   else standard(ctx);
 }

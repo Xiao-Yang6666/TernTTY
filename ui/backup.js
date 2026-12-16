@@ -1,6 +1,20 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { $, $$, app, icon, esc, field, toast, run, bytes, time, modal, dialog } from './common.js';
+import {
+  $,
+  $$,
+  app,
+  device,
+  icon,
+  esc,
+  field,
+  toast,
+  run,
+  bytes,
+  time,
+  modal,
+  dialog,
+} from './common.js';
 import { reload } from './app.js';
 import './backup.css';
 
@@ -81,7 +95,7 @@ export function backupPage() {
   }
   root.innerHTML = `<section id="backup">
  <div class="line"><h3>备份与恢复</h3><button class="btn push" id="relock">${icon('ShieldCheck')}立即锁定</button></div>
- <p>包含设备、分组、偏好、常用命令和插件清单。登录密码、私钥内容、MCP 令牌与授权留在本机。</p>
+ <p>包含设备、分组、偏好、语言、常用命令、工作空间、远程目录收藏、容器星标和插件清单。恢复后需手动打开工作空间。登录密码、私钥内容、MCP 令牌与授权留在本机。</p>
  <div class="bk-tabs">${['创建备份', '恢复数据', '定时备份'].map((l, i) => `<button data-mode="${i}">${l}</button>`).join('')}</div>
  <div id="plan"></div>
  <form id="backup-form" class="formsection" autocomplete="off">
@@ -257,6 +271,9 @@ const labels = {
   auth: '认证',
   font: '字号',
   theme: '主题',
+  followSystem: '跟随系统外观',
+  lightTheme: '浅色主题',
+  darkTheme: '深色主题',
   terminalTheme: '终端配色',
   typeface: '字体',
   cursor: '光标',
@@ -285,6 +302,19 @@ async function applyMerge(challenge, choices) {
 function review(result) {
   const { conflicts, summary } = result;
   function describe(a, b) {
+    if (a?.tabs)
+      return (
+        a.name +
+        ' · ' +
+        a.tabs.length +
+        ' 个标签 · ' +
+        a.tabs
+          .map(
+            (x) =>
+              x.title || x.panes.map((p) => device(p.id)?.name || p.id || '本地终端').join(' / '),
+          )
+          .join('，')
+      );
     if (a && typeof a === 'object' && !Array.isArray(a))
       return Object.keys(a)
         .filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]))

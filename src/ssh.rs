@@ -21,16 +21,30 @@ pub fn executable() -> PathBuf {
         .join("System32/OpenSSH/ssh.exe")
 }
 
+pub fn interactive(dev: &Device, secret: &str, tmux: bool) -> Result<Command> {
+    let mut cmd = command(dev, secret, true)?;
+    cmd.arg(&dev.host);
+    if tmux {
+        cmd.arg("tmux new-session -A -s terntty");
+    }
+    Ok(cmd)
+}
+
 pub fn command(dev: &Device, secret: &str, interactive: bool) -> Result<Command> {
     dev.validate()?;
-    let mut cmd = Command::new(executable());
+    let program = executable();
+    ensure!(
+        program.is_file(),
+        "找不到 OpenSSH 客户端。Windows 请在设置的可选功能中安装 OpenSSH 客户端，Linux 请安装 openssh-client，macOS 请检查系统 SSH 组件。"
+    );
+    let mut cmd = Command::new(program);
     #[cfg(windows)]
     cmd.creation_flags(NO_WINDOW);
     cmd.args([
         "-o",
-        "ConnectTimeout=12",
+        &format!("ConnectTimeout={}", dev.timeout),
         "-o",
-        "ServerAliveInterval=25",
+        &format!("ServerAliveInterval={}", dev.keepalive),
         "-o",
         "ServerAliveCountMax=3",
         "-o",

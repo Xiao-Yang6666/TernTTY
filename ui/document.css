@@ -176,3 +176,47 @@
   padding: 5px 12px;
   border: 1px solid var(--stroke);
 }
+.doc-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px 10px;
+  overflow-x: auto;
+  flex: none;
+  scrollbar-width: thin;
+}
+.doc-tabs button {
+  padding: 4px 12px;
+  border-radius: 6px;
+  max-width: 200px;
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 12px;
+  flex: none;
+}
+.doc-tabs button[aria-pressed='true'] {
+  background: var(--soft);
+  color: var(--accent);
+}
+.doc-diff {
+  padding: 8px 16px;
+  background: var(--chrome);
+  font-size: 12px;
+  overflow: auto;
+  max-height: 36%;
+  user-select: text;
+}
+.doc-diff > div:not(.line) {
+  display: grid;
+  grid-template-columns: 45px 1fr 1fr;
+  gap: 12px;
+}
+.doc-diff code {
+  padding: 3px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--soft);
+}
+.doc-diff code + code {
+  background: var(--warmbg);
+}

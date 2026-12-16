@@ -1,0 +1,144 @@
+.palette {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+}
+#command-list {
+  max-height: 48vh;
+  overflow: auto;
+  display: grid;
+  gap: 2px;
+}
+#command-list button {
+  padding: 10px 12px;
+  justify-content: flex-start;
+  border-radius: 8px;
+  gap: 12px;
+  text-align: left;
+}
+#command-list button span,
+#command-list button small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+#command-list button:hover {
+  background: var(--hover);
+}
+#command-list button.selected {
+  background: var(--soft);
+  color: var(--accent);
+}
+.env {
+  font-style: normal;
+  font-weight: 550;
+  font-size: 10px;
+  line-height: 18px;
+  border-radius: 5px;
+  padding: 0 5px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  flex: none;
+  color: var(--accent);
+}
+.env.test {
+  color: var(--warm);
+}
+.env.prod {
+  color: var(--red);
+}
+body.focused:has(#sessions:not([hidden]))
+  :is(#bar, #instruments, #plugin-rail, #dock, #status, #dock-stack, .pane-top) {
+  display: none !important;
+}
+.retry-state {
+  font-size: 12px;
+  gap: 5px;
+  color: var(--muted);
+}
+:root {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #drawer:not([hidden]),
+  #transfer-center,
+  .action-menu:popover-open,
+  .metric-card {
+    animation: reveal-panel 0.14s ease-out;
+  }
+  @keyframes reveal-panel {
+    from {
+      opacity: 0.45;
+      transform: translateY(3px);
+    }
+  }
+}
+#readings[role='button'] {
+  cursor: pointer;
+}
+.metric-card {
+  position: fixed;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 10px 18px;
+  min-width: 286px;
+  max-width: 420px;
+  padding: 16px 18px;
+  color: var(--text);
+  background: var(--panel);
+  border-radius: 12px;
+  box-shadow:
+    var(--edge),
+    0 12px 35px #0003;
+  z-index: 30;
+  font-size: 12px;
+}
+.metric-card b,
+.metric-card small {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.metric-card .trend {
+  width: 68px;
+  height: 20px;
+  color: var(--accent);
+}
+.metric-card span {
+  color: var(--muted);
+}
+:root[data-frame] {
+  background: transparent;
+}
+:root[data-frame] #workspace {
+  background: var(--bg);
+}
+:root[data-frame] #bar {
+  background: color-mix(in srgb, var(--chrome) 90%, transparent);
+}
+:root[data-frame='macos'] #bar {
+  padding-left: 84px;
+}
+:root[data-frame='windows'] #bar {
+  padding-right: 0;
+}
+:root[data-frame='windows'] #tabs {
+  max-width: calc(100% - 220px);
+}
+.caption {
+  display: flex;
+  flex: none;
+}
+#bar .caption button {
+  width: 43px;
+  height: 42px;
+  border-radius: 0;
+  color: var(--text);
+}
+#bar .caption button:last-child:hover {
+  background: #c42b1c;
+  color: white;
+}
+#bar .caption svg {
+  width: 14px;
+}

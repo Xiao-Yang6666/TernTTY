@@ -4,12 +4,14 @@ import { SearchAddon } from '@xterm/addon-search';
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { $, app, call, esc, btn, fail, toast, run, closePanel, confirmAction } from './common.js';
-import { syncWorkspace, focusExisting } from './workspace.js';
+import { openFiles, followDirectory } from './files.js';
+import { device } from './common.js';
+import { syncWorkspace, focusExisting, sameTarget } from './workspace.js';
 import { render, renderBar, renderStatus, refreshHome, home } from './app.js';
 import { attachCompletion } from './completion.js';
 const sessions = $('#sessions');
 export const panes = () => app.tabs.flatMap((tab) => tab.panes);
-const ended = new Set();
+const ended = new Map();
 export const active = () => app.current?.active;
 import { terminalOptions } from './appearance.js';
 export function saveLayout() {
@@ -20,40 +22,176 @@ export function saveLayout() {
         ids: tab.panes.map((p) => p.dev?.id || (p.wsl ? '@wsl' : '')),
         direction: tab.direction,
         title: tab.title,
+        pinned: tab.pinned,
+        tmux: tab.panes.map((p) => p.tmux),
+        active: tab.panes.indexOf(tab.active),
+        selected: tab === app.current,
       })),
     ),
   );
 }
 export function refit(pane) {
   if (!pane?.el.isConnected || !pane.el.clientWidth || !pane.el.clientHeight) return;
-  pane.fit.fit();
+  if (!pane.mirror?.live) pane.fit.fit();
 }
 export function refreshTerminal() {
   for (const p of panes()) {
-    p.term.options = terminalOptions();
+    p.term.options = terminalOptions(device(p.dev?.id));
     refit(p);
   }
 }
-function disconnected(pane) {
+function unmirror(p) {
+  const view = p.mirror;
+  if (!view) return;
+  view.channel.postMessage({ end: true });
+  view.channel.close();
+  delete p.mirror;
+  refit(p);
+}
+export async function detach(p) {
+  if (!p?.id || p.closed) throw Error('请先连接终端');
+  if (p.mirror) return invoke('terminal_view', { token: p.mirror.token });
+  const token = crypto.randomUUID(),
+    id = p.id;
+  const channel = new BroadcastChannel('terminal-' + token);
+  const view = (p.mirror = { token, channel });
+  channel.onmessage = ({ data }) => {
+    if (p.closed || p.id !== id || p.mirror !== view) return;
+    if (data.ready) {
+      const b = p.term.buffer.active;
+      const screen = Array.from({ length: Math.min(500, b.length) }, (_, i) =>
+        b
+          .getLine(Math.max(0, b.length - 500) + i)
+          .translateToString(true)
+          .replace(/[\x00-\x1f\x7f]/g, ''),
+      )
+        .join('\r\n')
+        .trimEnd();
+      channel.postMessage({
+        init: terminalOptions(device(p.dev?.id)),
+        screen,
+        title: p.dev?.name || '本地终端',
+      });
+      view.live = true;
+    } else if (data.leave) unmirror(p);
+    else if (data.input) write(p, data.input);
+    else if (data.paste) {
+      if (/[\r\n]/.test(data.paste) && device(p.dev?.id)?.environment === 'prod')
+        run(() => invoke('frame', { action: 'show' }));
+      p.paste(data.paste);
+    } else if (data.cols > 0 && data.cols <= 1000 && data.rows > 0 && data.rows <= 500)
+      p.term.resize(data.cols, data.rows);
+  };
+  try {
+    await invoke('terminal_view', { token });
+  } catch (e) {
+    unmirror(p);
+    throw e;
+  }
+}
+function links(pane) {
+  const term = pane.term;
+  term.registerLinkProvider({
+    provideLinks(y, done) {
+      const text = term.buffer.active.getLine(y - 1)?.translateToString(true) || '';
+      const links = [];
+      for (const match of text.matchAll(
+        /https?:\/\/[^\s<>"']+|\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b|(?:^|(?<=\s))\/[^\s<>"']+/g,
+      )) {
+        const value = match[0].replace(/[),.;，。]+$/, '');
+        const path = value.startsWith('/');
+        if (path && !pane.dev) continue;
+        const x = match.index + 1;
+        links.push({
+          text: value,
+          range: { start: { x, y }, end: { x: x + value.length - 1, y } },
+          activate: (e) => {
+            if (!(e.ctrlKey || e.metaKey)) return;
+            if (path) {
+              if (pane !== active() || !sameTarget(pane.dev, device(pane.dev.id))) return;
+              pane.panel = 'files';
+              run(() =>
+                openFiles(
+                  pane.dev,
+                  value.endsWith('/') ? value : value.slice(0, value.lastIndexOf('/')) || '/',
+                ),
+              );
+            } else {
+              const url = value.startsWith('http') ? value : 'http://' + value;
+              confirmAction('在浏览器中打开', url, () => invoke('open_http', { url }));
+            }
+          },
+        });
+      }
+      done(links);
+    },
+  });
+}
+function stopRetry(pane) {
+  clearInterval(pane.retry);
+  $('.retry-state', pane.el).hidden = true;
+}
+function retry(pane) {
+  if (!app.prefs.autoReconnect || pane.attempts >= 3 || !sameTarget(pane.dev, device(pane.dev.id)))
+    return;
+  const label = $('.retry-state', pane.el);
+  const until = Date.now() + [3000, 7000, 15000][pane.attempts++];
+  label.hidden = false;
+  const tick = () => {
+    if (pane.closed || !app.prefs.autoReconnect || !sameTarget(pane.dev, device(pane.dev.id)))
+      return stopRetry(pane);
+    const seconds = Math.ceil((until - Date.now()) / 1000);
+    if (seconds <= 0) {
+      stopRetry(pane);
+      connect(pane);
+      return;
+    }
+    $('span', label).textContent = seconds + ' 秒后重连 · ' + pane.attempts + '/3';
+  };
+  pane.retry = setInterval(tick, 500);
+  tick();
+}
+function disconnected(pane, code) {
+  const reconnect =
+    pane.dev &&
+    code === 255 &&
+    (pane.ready || pane.attempts > 0) &&
+    !pane.authFailed &&
+    !pane.closed;
+  if (pane.ready && Date.now() - pane.startedAt > 30000) pane.attempts = 0;
+  clearTimeout(pane.followTimer);
   pane.completion.hide();
+  unmirror(pane);
   pane.id = null;
   pane.state = 'offline';
   pane.ready = false;
   pane.tunnels.clear();
-  pane.docker=null;
+  pane.docker = null;
   clearTimeout(pane.probe);
   syncWorkspace();
   pane.term.write('\r\n\x1b[38;5;246m连接已断开\x1b[0m\r\n');
+  const hint = pane.authFailed
+    ? '请核对用户名、登录方式或主机指纹，已停止重试。'
+    : /timed out|unreachable/i.test(pane.diagnostic)
+      ? '请检查网络、VPN 和端口。'
+      : /refused/i.test(pane.diagnostic)
+        ? '请确认设备端口与 SSH 服务状态。'
+        : '';
+  $('.reopen .reason', pane.el).textContent = hint;
   $('.reopen', pane.el).hidden = false;
   renderBar();
   renderStatus();
   refreshHome();
+  if (reconnect) retry(pane);
 }
 export async function initSessions() {
-  await listen('session-end', ({ payload: id }) => {
+  await listen('terminal-closed', ({ payload }) => {
+    for (const p of panes()) if (p.mirror?.token === payload) unmirror(p);
+  });
+  await listen('session-end', ({ payload: { id, code } }) => {
     const pane = panes().find((p) => p.id === id);
-    if (pane) disconnected(pane);
-    else if (ended.size < 100) ended.add(id);
+    if (pane) disconnected(pane, code);
+    else if (ended.size < 100) ended.set(id, code);
   });
 }
 export function selectTab(tab) {
@@ -75,10 +213,14 @@ export function selectTab(tab) {
 }
 export function write(pane, text) {
   if (!pane?.id) return;
-  pane.input = pane.input.then(() => invoke('input', { id: pane.id, text })).catch(fail);
+  const id = pane.id;
+  pane.input = pane.input
+    .then(() => (!pane.closed && pane.id === id ? invoke('input', { id, text }) : undefined))
+    .catch(fail);
 }
 function markReady(pane) {
   if (pane.closed || !pane.id || pane.ready) return;
+  pane.diagnostic = '';
   pane.ready = true;
   pane.startedAt = Date.now();
   pane.state = 'active';
@@ -122,16 +264,36 @@ function checkReady(pane) {
   }
 }
 async function connect(pane) {
+  stopRetry(pane);
+  pane.authFailed = false;
+  pane.diagnostic = '';
+  pane.cwd = '';
+  if (pane.dev && !sameTarget(pane.dev, device(pane.dev.id)))
+    return toast('设备已更改，请从首页重新连接', true);
   const output = new Channel();
   output.onmessage = (bytes) => {
     if (pane.closed || pane.output !== output || pane.state === 'offline') return;
+    if (pane.dev && !pane.ready) {
+      pane.diagnostic = (pane.diagnostic + new TextDecoder().decode(new Uint8Array(bytes))).slice(
+        -2048,
+      );
+      if (
+        /permission denied|authentication failed|host key verification failed|identification has changed|too many authentication|authentication refused|密码错误|认证失败/i.test(
+          pane.diagnostic,
+        )
+      )
+        pane.authFailed = true;
+    }
     pane.hasOutput = true;
-    pane.term.write(new Uint8Array(bytes));
+    const outputBytes = new Uint8Array(bytes);
+    pane.term.write(outputBytes);
+    if (pane.mirror?.live) pane.mirror.channel.postMessage({ output: outputBytes });
   };
   pane.probe = null;
   pane.hasOutput = false;
   pane.ready = false;
   pane.panel = undefined;
+  pane.docker = null;
   pane.output = output;
   pane.state = 'opening';
   $('.reopen', pane.el).hidden = true;
@@ -139,8 +301,8 @@ async function connect(pane) {
   try {
     const id = await invoke('open_session', {
       device: pane.dev?.id || (pane.wsl ? '@wsl' : ''),
-      cols: pane.term.cols,
-      rows: pane.term.rows,
+      size: [pane.term.cols, pane.term.rows],
+      tmux: pane.tmux,
       output,
     });
     if (pane.closed) {
@@ -148,8 +310,10 @@ async function connect(pane) {
       return;
     }
     pane.id = id;
-    if (ended.delete(id)) {
-      disconnected(pane);
+    if (ended.has(id)) {
+      const code = ended.get(id);
+      ended.delete(id);
+      disconnected(pane, code);
       return;
     }
     checkReady(pane);
@@ -165,17 +329,22 @@ export function openTarget(dev, key = '') {
   if (dev) {
     const existing = panes().find((p) => p.dev?.id === dev.id && p.state === 'offline');
     if (existing) {
+      if (!sameTarget(existing.dev, dev)) {
+        existing.files = null;
+        existing.term.reset();
+        existing.tmux = false;
+      }
       existing.dev = dev;
       existing.tab.active = existing;
       selectTab(existing.tab);
-      existing.term.reset();
+      existing.attempts = 0;
       connect(existing);
       return;
     }
   }
   return newTab(dev, '', key === '@wsl');
 }
-export function newTab(dev, direction = '', wsl = false) {
+export function newTab(dev, direction = '', wsl = false, options = {}) {
   let tab = direction && app.page === 'term' ? app.current : null;
   if (tab?.panes.length >= 4) {
     toast('每组最多四个分屏');
@@ -194,10 +363,10 @@ export function newTab(dev, direction = '', wsl = false) {
   el.className = 'pane';
   el.innerHTML = `<div class="pane-top"><span>${esc(dev?.name || (wsl ? 'WSL' : app.platform && app.platform !== 'windows' ? '本地终端' : 'PowerShell'))}</span>${btn('remove-pane', 'X', '关闭分屏')}</div><div class="console"></div>
    <div class="find" hidden><input placeholder="搜索终端">${btn('prev-hit', 'ArrowUp', '上一个')}${btn('next-hit', 'ArrowDown', '下一个')}${btn('hide-find', 'X', '关闭搜索')}</div>
-   <div class="reopen" hidden>${btn('reconnect', 'RotateCw', '重新连接', '重新连接')}</div>`;
+   <div class="reopen" hidden><small class="reason"></small><div class="retry-state line" hidden><span></span>${btn('stop-retry', null, '取消重连', '取消')}</div>${btn('reconnect', 'RotateCw', '重新连接', '重新连接')}</div>`;
   tab.el.append(el);
   const term = new Terminal({
-    ...terminalOptions(),
+    ...terminalOptions(dev),
     scrollback: 8000,
     allowProposedApi: false,
   });
@@ -212,6 +381,8 @@ export function newTab(dev, direction = '', wsl = false) {
     search,
     dev,
     wsl,
+    tmux: !!dev && !!options.tmux,
+    attempts: 0,
     tunnels: new Map(),
     state: 'opening',
     input: Promise.resolve(),
@@ -221,6 +392,54 @@ export function newTab(dev, direction = '', wsl = false) {
   tab.panes.push(pane);
   selectTab(tab);
   term.open($('.console', el));
+  if (dev)
+    term.parser.registerOscHandler(7, (data) => {
+      try {
+        const url = new URL(data);
+        const path = decodeURIComponent(url.pathname);
+        if (
+          url.protocol === 'file:' &&
+          path.startsWith('/') &&
+          !/[\x00-\x1f]/.test(path) &&
+          path.length <= 4096
+        )
+          followDirectory(pane, path);
+      } catch {}
+      return true;
+    });
+  const paste = (text) => {
+    if (!pane.id || pane.closed) return;
+    const target = pane.id;
+    const apply = () => {
+      if (!pane.closed && pane.id === target) {
+        term.paste(text);
+        term.focus();
+      }
+    };
+    if (
+      (device(pane.dev?.id)?.environment ?? pane.dev?.environment) === 'prod' &&
+      /[\r\n]/.test(text)
+    ) {
+      return confirmAction(
+        '生产环境 · 确认粘贴',
+        pane.dev.name + ' · ' + text.split(/\r\n?|\n/).length + ' 行，换行可能立即执行命令。',
+        apply,
+      );
+    }
+    apply();
+  };
+  el.addEventListener(
+    'paste',
+    (e) => {
+      if (!e.target.closest('.console') || !e.clipboardData) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      paste(e.clipboardData.getData('text/plain'));
+    },
+    true,
+  );
+  pane.paste = paste;
+  links(pane);
   term.onWriteParsed(() => checkReady(pane));
   pane.completion = attachCompletion(pane, (text) => write(pane, text));
   pane.observer = new ResizeObserver(() => refit(pane));
@@ -237,7 +456,7 @@ export function newTab(dev, direction = '', wsl = false) {
   el.oncontextmenu = (event) => {
     event.preventDefault();
     if (term.hasSelection()) run(() => navigator.clipboard.writeText(term.getSelection()));
-    else run(async () => term.paste(await navigator.clipboard.readText()));
+    else run(async () => paste(await navigator.clipboard.readText()));
   };
   term.onData((data) => write(pane, data));
   term.onResize(({ cols, rows }) => {
@@ -259,7 +478,7 @@ export function newTab(dev, direction = '', wsl = false) {
     }
     if (key === 'v' && e.shiftKey) {
       e.preventDefault();
-      run(async () => term.paste(await navigator.clipboard.readText()));
+      run(async () => paste(await navigator.clipboard.readText()));
       return false;
     }
     return !(e.shiftKey && ['f', 'w', 't', 'p', 'd'].includes(key));
@@ -285,7 +504,10 @@ export function closePane(pane, confirmed = false) {
     return;
   }
   if (!pane || pane.closed) return;
+  stopRetry(pane);
+  clearTimeout(pane.followTimer);
   pane.closed = true;
+  unmirror(pane);
   clearTimeout(pane.probe);
   pane.completion.hide();
   if (pane.id) run(() => invoke('close_session', { id: pane.id }));
@@ -344,8 +566,12 @@ export function sessionAction(action, target) {
     case 'remove-pane':
       closePane(pane);
       break;
+    case 'stop-retry':
+      stopRetry(pane);
+      break;
     case 'reconnect':
-      pane.term.reset();
+      if (pane.state !== 'offline') return;
+      pane.attempts = 0;
       connect(pane);
       pane.term.focus();
       break;

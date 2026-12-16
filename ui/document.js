@@ -2,7 +2,11 @@ import { $, app, icon, esc, toast, bytes, confirmAction } from './common.js';
 import './document.css';
 
 let bundle, current;
-export const documentBusy = () => !!(current?.busy || current?.dirty);
+const documents = new Set();
+export const documentBusy = () => [...documents].some((d) => d.busy || d.dirty);
+export function showPending() {
+  [...documents].find((d) => d.dirty || d.busy)?.show();
+}
 function loadEditor() {
   if (!bundle)
     bundle = new Promise((resolve, reject) => {
@@ -24,15 +28,9 @@ export function minimizeDocument() {
   if (app.page === 'term') app.current?.active?.term.focus();
 }
 export async function openDocument({ dev, path, entry, read, write, refresh }) {
-  if (current) {
-    if (current.id === dev.id && current.path === path) return current.show();
-    if (current.busy || current.dirty) {
-      current.show();
-      toast('请先保存或关闭当前文档');
-      return;
-    }
-    current.destroy();
-  }
+  const found = [...documents].find((d) => d.id === dev.id && d.path === path);
+  if (found) return found.show();
+  if (documents.size >= 10) throw Error('最多打开 10 个文档，请先关闭部分标签');
   if (entry.size > 2097152 && !entry.link) throw Error('文件超过 2 MiB，请下载后打开');
   const box = document.createElement('section');
   const resume = document.createElement('button');
@@ -47,8 +45,11 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
     <button class="icon" id="doc-min" title="收起并保留草稿 Esc">${icon('Minus')}</button>
     <button class="icon" id="doc-max" title="切换全屏">${icon('Maximize2')}</button>
     <button class="icon" id="doc-close" title="关闭">${icon('X')}</button></div>
+    <div class="doc-tabs"></div><div class="doc-diff" hidden></div>
     <div id="doc-source"></div><article id="doc-render" hidden tabindex="0"></article>
     <div class="line doc-footer"><span id="doc-status">正在读取文件…</span><span id="doc-mode" class="push"></span><span id="doc-pos"></span></div>`;
+  current?.box.remove();
+  current?.resume.remove();
   document.body.append(box, resume);
   const source = $('#doc-source'),
     preview = $('#doc-preview'),
@@ -58,6 +59,8 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
     pos = $('#doc-pos'),
     find = $('#doc-find');
   const doc = (current = {
+    name: entry.name,
+    device: dev.name,
     id: dev.id,
     path,
     box,
@@ -67,9 +70,37 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
     show,
     destroy,
   });
+  documents.add(doc);
+  const diff = $('.doc-diff', box);
+  function tabs() {
+    const bar = $('.doc-tabs', box);
+    bar.hidden = documents.size < 2;
+    bar.replaceChildren();
+    for (const d of documents) {
+      const b = document.createElement('button');
+      b.textContent = (d.dirty ? '● ' : '') + d.name;
+      b.title = d.device + ' · ' + d.path;
+      b.setAttribute('aria-pressed', String(d === doc));
+      b.onclick = d.show;
+      bar.append(b);
+    }
+    $('.doc-tabs [aria-pressed=true]', box)?.scrollIntoView({
+      block: 'nearest',
+      inline: 'nearest',
+    });
+  }
+  doc.tabs = tabs;
   let editor, original, revision, ending, bom, savedDoc;
   function show() {
+    if (!documents.has(doc)) return;
+    if (current !== doc) {
+      current?.box.remove();
+      current?.resume.remove();
+      current = doc;
+      document.body.append(box, resume);
+    }
     box.hidden = false;
+    tabs();
     resume.hidden = true;
     if (!rendered.hidden) rendered.focus();
     else editor?.focus();
@@ -78,7 +109,12 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
     editor?.destroy();
     box.remove();
     resume.remove();
-    current = null;
+    documents.delete(doc);
+    window.dispatchEvent(new Event('work-change'));
+    if (current === doc) {
+      current = null;
+      [...documents].at(-1)?.show();
+    } else current?.tabs();
   }
   function finish() {
     if (doc.busy && editor) return;
@@ -86,7 +122,7 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
       confirmAction('放弃未保存的修改？', entry.name + ' 的草稿将被丢弃。', () => destroy());
     else {
       destroy();
-      if (app.page === 'term') app.current?.active?.term.focus();
+      if (!current && app.page === 'term') app.current?.active?.term.focus();
     }
   }
   function message(text, err = false) {
@@ -94,7 +130,9 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
     status.classList.toggle('danger', err);
   }
   function update() {
+    window.dispatchEvent(new Event('work-change'));
     save.disabled = entry.link || doc.busy || !doc.dirty;
+    current?.tabs();
     resume.textContent = (doc.dirty ? '● ' : '') + entry.name;
   }
   function mode(viewing) {
@@ -105,7 +143,7 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
     source.hidden = viewing;
     rendered.hidden = !viewing;
     preview.textContent = viewing ? '编辑' : '预览';
-    if (!box.hidden) show();
+    if (!box.hidden && current === doc) show();
   }
   async function persist() {
     if (save.disabled) return;
@@ -119,6 +157,8 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
     message('正在保存并校验远端版本…');
     try {
       const result = await write(content, revision);
+      diff.hidden = true;
+      diff.replaceChildren();
       revision = result.revision;
       savedDoc = snapshotDoc;
       doc.dirty = !editor.document().eq(savedDoc);
@@ -126,6 +166,39 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
       refresh();
     } catch (e) {
       message(String(e), true);
+      if (String(e).includes('远端内容已更改')) {
+        try {
+          const remote = await read();
+          const local = editor.read().split('\n'),
+            other = remote.content
+              .replace(/^\uFEFF/, '')
+              .replace(/\r\n?/g, '\n')
+              .split('\n');
+          const rows = [];
+          const visible = (s) => esc((s ?? '').slice(0, 500));
+          let count = 0;
+          for (let i = 0; i < Math.max(local.length, other.length); i++) {
+            if (local[i] === other[i]) continue;
+            if (++count <= 300)
+              rows.push(
+                '<div><small>' +
+                  (i + 1) +
+                  '</small><code>' +
+                  visible(local[i]) +
+                  '</code><code>' +
+                  visible(other[i]) +
+                  '</code></div>',
+              );
+          }
+          diff.innerHTML = `<div class="line"><strong>按行对比 · ${count} 处变化${count > 300 ? '，仅显示前 300 处' : ''}</strong><button class="text push">收起</button></div><div><span></span><b>本地草稿</b><b>远程最新</b></div>${rows.join('')}`;
+          $('button', diff).onclick = () => {
+            diff.hidden = true;
+          };
+          diff.hidden = false;
+        } catch (error) {
+          message('未覆盖，读取最新版本失败 · ' + error, true);
+        }
+      }
     } finally {
       doc.busy = false;
       update();
@@ -154,7 +227,7 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
   update();
   try {
     const [api, data] = await Promise.all([loadEditor(), read()]);
-    if (current !== doc) return;
+    if (!documents.has(doc)) return;
     revision = data.revision;
     bom = data.content.startsWith('\uFEFF') ? '\uFEFF' : '';
     ending = data.content.match(/\r\n|\r|\n/)?.[0] || '\n';
@@ -169,7 +242,7 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
     savedDoc = editor.document();
     doc.busy = false;
     update();
-    $('#doc-mode').textContent =
+    $('#doc-mode', box).textContent =
       editor.label +
       ' · UTF-8' +
       (bom ? ' BOM' : '') +
@@ -185,7 +258,7 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
     };
     mode(!!editor.preview);
   } catch (e) {
-    if (current === doc) {
+    if (documents.has(doc)) {
       destroy();
       throw e;
     }

@@ -51,16 +51,14 @@ pub fn start(
     device: Option<(Device, String)>,
     wsl: bool,
     _prompt: &str,
-    cols: u16,
-    rows: u16,
+    [cols, rows]: [u16; 2],
+    tmux: bool,
     output: Channel<Response>,
-    done: impl FnOnce() + Send + 'static,
+    done: impl FnOnce(i32) + Send + 'static,
 ) -> Result<Session> {
     ensure!(!wsl, "WSL 仅适用于 Windows");
     let mut cmd = if let Some((dev, secret)) = &device {
-        let mut c = ssh::command(dev, secret, true)?;
-        c.arg(&dev.host);
-        c
+        ssh::interactive(dev, secret, tmux)?
     } else {
         let mut c = Command::new(std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into()));
         c.arg("-l");
@@ -123,8 +121,8 @@ pub fn start(
         }
     });
     thread::spawn(move || {
-        let _ = child.wait();
-        done()
+        let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+        done(code)
     });
     let mut workspace = Workspace::default();
     workspace.target = device;

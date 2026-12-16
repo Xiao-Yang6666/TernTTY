@@ -34,6 +34,9 @@ const ansiNames = [
 ];
 export const defaults = {
   theme: themes[0].id,
+  followSystem: false,
+  lightTheme: 'tern.paper',
+  darkTheme: 'tern.lagoon',
   terminalTheme: 'match',
   font: 14,
   typeface: fonts[0],
@@ -44,13 +47,27 @@ export const defaults = {
   prompt: 'native',
 };
 export const installed = () => app.prefs.packs || [];
-const palettes = () => [...themes, ...installed().filter((item) => item.kind === 'theme')];
+export const palettes = () => [...themes, ...installed().filter((item) => item.kind === 'theme')];
 export const catalog = () => [
   ...widgetsBuiltIn,
   ...installed().filter((item) => item.kind === 'widget'),
 ];
 const findTheme = (id) => palettes().find((p) => p.id === id);
-const uiTheme = () => findTheme(app.prefs.theme) || themes[0];
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+const preferredMode = () => (systemDark.matches ? 'dark' : 'light');
+export function uiTheme() {
+  const prefs = app.prefs;
+  if (!prefs.followSystem) return findTheme(prefs.theme) || themes[0];
+  const mode = preferredMode(),
+    key = mode + 'Theme';
+  const pack = findTheme(prefs[key]);
+  return pack?.mode === mode ? pack : findTheme(defaults[key]);
+}
+systemDark.addEventListener('change', () => {
+  if (!app.prefs.followSystem) return;
+  apply();
+  if ($('#appearance')) paintAppearance();
+});
 const termTheme = () => findTheme(app.prefs.terminalTheme) || uiTheme();
 
 export function loadAppearance() {
@@ -59,7 +76,14 @@ export function loadAppearance() {
   prefs.widgets = Array.isArray(prefs.widgets)
     ? prefs.widgets.filter((id) => catalog().some((p) => p.id === id)).slice(0, 3)
     : [];
+  if (prefs.followSystem == null) prefs.followSystem = !!app.firstRun && !prefs.theme;
   if (!findTheme(prefs.theme)) prefs.theme = defaults.theme;
+  for (const mode of ['light', 'dark']) {
+    const key = mode + 'Theme';
+    if (findTheme(prefs[key])?.mode !== mode)
+      prefs[key] = findTheme(prefs.theme)?.mode === mode ? prefs.theme : defaults[key];
+  }
+  if (prefs.followSystem) prefs.theme = uiTheme().id;
   if (!findTheme(prefs.terminalTheme)) prefs.terminalTheme = 'match';
   if (!fonts.includes(prefs.typeface)) prefs.typeface = defaults.typeface;
   if (!Object.hasOwn(cursors, prefs.cursor)) prefs.cursor = defaults.cursor;
@@ -70,15 +94,15 @@ export function loadAppearance() {
     prefs.font = defaults.font;
   apply();
 }
-export function terminalOptions() {
-  const { ansi, ...palette } = termTheme().terminal;
+export function terminalOptions(dev) {
+  const { ansi, ...palette } = (findTheme(dev?.color_scheme) || termTheme()).terminal;
   ansiNames.forEach((name, i) => (palette[name] = ansi[i]));
   palette.cursorAccent = palette.background;
   const prefs = app.prefs;
   return {
     theme: palette,
     fontFamily: '"' + prefs.typeface + '",Consolas,"Microsoft YaHei UI",monospace',
-    fontSize: prefs.font,
+    fontSize: dev?.font_size || prefs.font,
     lineHeight: prefs.lineHeight,
     fontWeight: prefs.bold ? 'bold' : 'normal',
     cursorStyle: prefs.cursor,
@@ -97,12 +121,19 @@ function apply() {
     '--ink',
     contrast(ui.accent, '#101319') > contrast(ui.accent, '#ffffff') ? '#101319' : '#fff',
   );
+  root.classList.toggle('contrast', !!app.prefs.highContrast);
+  const scale = ([90, 100, 110, 125, 150].includes(app.prefs.scale) ? app.prefs.scale : 100) / 100;
+  root.style.zoom = String(scale);
+  root.style.setProperty('--scale', scale);
   root.style.setProperty('--terminal', termTheme().terminal.background);
-  if (mode !== lastMode) {
-    lastMode = mode;
-    invoke('window_style', { light: mode === 'light' }).catch(() => {
-      lastMode = null;
-    });
+  const nativeMode = app.prefs.followSystem ? 'system' : mode;
+  if (nativeMode !== lastMode) {
+    lastMode = nativeMode;
+    invoke('window_style', { light: nativeMode === 'system' ? null : mode === 'light' }).catch(
+      () => {
+        lastMode = null;
+      },
+    );
   }
   refreshTerminal();
   renderWidgets();
@@ -112,6 +143,12 @@ export function save(changes) {
   const previous = app.prefs;
   const next = { ...previous, ...changes };
   app.prefs = next;
+  if (changes.theme && changes.followSystem === undefined) next.followSystem = false;
+  if (changes.theme && !next.followSystem) {
+    const pack = findTheme(changes.theme);
+    if (pack) next[pack.mode + 'Theme'] = pack.id;
+  }
+  if (next.followSystem) next.theme = uiTheme().id;
   apply();
   saving = saving
     .catch(() => {})
@@ -141,10 +178,31 @@ export function preview(pack, options = terminalOptions(), prompt = app.prefs.pr
     <div><b style="color:${t.ansi[6]}">${path}</b> <i class="preview-${options.cursorStyle} ${options.cursorBlink ? 'pulse' : ''}" style="background:${t.cursor}"></i></div>
   </div>`;
 }
+function chosen(pack) {
+  return app.prefs.followSystem
+    ? app.prefs[pack.mode + 'Theme'] === pack.id
+    : uiTheme().id === pack.id;
+}
+function paintAppearance() {
+  const box = $('#appearance');
+  if (!box) return;
+  for (const el of $$('[data-theme]', box))
+    el.setAttribute('aria-pressed', chosen(findTheme(el.dataset.theme)));
+  const active = uiTheme();
+  for (const el of $$('[data-scheme]', box))
+    el.setAttribute(
+      'aria-pressed',
+      el.dataset.scheme === (app.prefs.followSystem ? 'system' : active.mode),
+    );
+  $('#scheme-caption', box).textContent = app.prefs.followSystem
+    ? '当前使用「' + active.name + '」，可分别选择一款浅色和深色主题。'
+    : '当前使用「' + active.name + '」，终端可单独设置配色。';
+  $('#sample', box).innerHTML = preview(termTheme());
+}
 function card(pack) {
   const { ui, terminal: t } = pack;
-  return `<button class="swatch" data-theme="${pack.id}" aria-pressed="${pack.id === app.prefs.theme}" title="${esc(pack.name)}" style="background:${ui.panel};color:${ui.text}">
-    <span class="theme-name">${esc(pack.name)}${icon('Check', 14)}</span>
+  return `<button class="swatch" data-theme="${pack.id}" aria-pressed="${chosen(pack)}" title="${esc(pack.name)}" style="background:${ui.panel};color:${ui.text}">
+    <span class="theme-name"><span>${icon(pack.mode === 'dark' ? 'Moon' : 'Sun', 13)} ${esc(pack.name)}</span>${icon('Check', 14)}</span>
     <div style="background:${t.background}"><code style="color:${t.cursor}">❯</code>
     ${[2, 4, 5, 3, 1].map((index) => `<i style="background:${t.ansi[index]}"></i>`).join('')}</div>
   </button>`;
@@ -161,7 +219,17 @@ export function appearancePage() {
   const prefs = app.prefs;
   const list = palettes();
   $('#security-content').innerHTML = `<div id="appearance">
-   <div class="line"><h3>主题包</h3><button class="push" id="import-theme">${icon('Upload', 14)}导入</button>
+   <div class="scheme"><div class="line"><h3>外观模式</h3><div class="scheme-choices push" role="group" aria-label="外观模式">${[
+     ['system', 'SunMoon', '跟随系统'],
+     ['light', 'Sun', '浅色'],
+     ['dark', 'Moon', '深色'],
+   ]
+     .map(
+       ([mode, glyph, label]) =>
+         `<button data-scheme="${mode}">${icon(glyph, 14)}${label}</button>`,
+     )
+     .join('')}</div></div><small id="scheme-caption"></small></div>
+   <div class="line"><h3>主题配色</h3><button class="push" id="import-theme">${icon('Upload', 14)}导入</button>
    <button id="export-theme">${icon('Download', 14)}导出配色</button><button id="reset-appearance">恢复默认</button></div>
    <div class="theme-grid">${list.map(card).join('')}</div>
    <div class="line terminal-heading"><h3>终端预览</h3><small class="push">更改自动保存</small></div>
@@ -179,16 +247,27 @@ export function appearancePage() {
     <small>${app.platform && app.platform !== 'windows' ? '本地和远程终端沿用 Shell 提示符。' : '未安装的字体回退到 Consolas。提示符只在新建 PowerShell 时生效，SSH 和 WSL 沿用原有提示符。'}</small>
    </div>`;
   const box = $('#appearance');
-  const repaint = () => {
-    for (const el of $$('[data-theme]', box))
-      el.setAttribute('aria-pressed', el.dataset.theme === app.prefs.theme);
-    $('#sample', box).innerHTML = preview(termTheme());
-  };
+  paintAppearance();
+  for (const el of $$('[data-scheme]', box))
+    el.onclick = () =>
+      run(async () => {
+        const mode = el.dataset.scheme;
+        const done = save(
+          mode === 'system'
+            ? { followSystem: true }
+            : { followSystem: false, theme: app.prefs[mode + 'Theme'] },
+        );
+        paintAppearance();
+        await done;
+      });
   for (const el of $$('[data-theme]', box))
     el.onclick = () =>
       run(async () => {
-        const done = save({ theme: el.dataset.theme });
-        repaint();
+        const pack = findTheme(el.dataset.theme);
+        const done = save(
+          app.prefs.followSystem ? { [pack.mode + 'Theme']: pack.id } : { theme: pack.id },
+        );
+        paintAppearance();
         await done;
       });
   box.onchange = (e) =>
@@ -204,7 +283,7 @@ export function appearancePage() {
               : value;
       if (name === 'font') e.target.value = option;
       const done = save({ [name]: option });
-      repaint();
+      paintAppearance();
       await done;
     });
   $('#reset-appearance').onclick = () =>

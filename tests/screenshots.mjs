@@ -1,17 +1,19 @@
 // Render the bundled UI with synthetic IPC. Never read the desktop database or open an SSH connection.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
+import { fileURLToPath } from 'node:url';
 import { mkdirSync } from 'node:fs';
 const browser = await chromium.launch({
   channel: process.env.TERN_BROWSER || 'msedge',
   headless: true,
 });
 try {
-  const page = await browser.newPage({
+  const context = await browser.newContext({
     viewport: { width: 1180, height: 660 },
     deviceScaleFactor: 1.5,
   });
-  page.setDefaultTimeout(6000);
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', (e) => {
     errors.push(String(e));
@@ -34,6 +36,7 @@ try {
       access: 'read',
       mode: 'ask',
       group: '',
+      environment: 'prod',
       allow: [],
       favorite: true,
     };
@@ -66,6 +69,11 @@ try {
       },
     ];
     window.filesCalled = 0;
+    window.fileJobs = [];
+    window.events = {};
+    window.openings = [];
+    const listeners = new Map();
+    let listener = 0;
     window.operations = [];
     window.inputs = [];
     const docker = {
@@ -102,8 +110,59 @@ try {
     };
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
-      transformCallback: () => 1,
+      transformCallback: (fn) => {
+        listeners.set(++listener, fn);
+        return listener;
+      },
       invoke: async (cmd, args) => {
+        if (cmd === 'plugin:event|listen') {
+          window.events[args.event] = listeners.get(args.handler);
+          return args.handler;
+        }
+        if (cmd === 'terminal_view') {
+          window.terminalToken = args.token;
+          return;
+        }
+        if (cmd === 'export_logs') {
+          window.exported = args.content;
+          return true;
+        }
+        if (cmd === 'quit_confirmed') {
+          window.quitConfirmed = true;
+          return;
+        }
+        if (cmd === 'work_pending') {
+          window.workPending = args.pending;
+          return;
+        }
+        if (cmd === 'follow_logs') {
+          window.liveLog = args.output;
+          return new Promise((resolve) => (window.stopLog = resolve));
+        }
+        if (cmd === 'stop_follow') {
+          window.liveLog = null;
+          window.stopLog?.();
+          return;
+        }
+        if (cmd === 'local_files') {
+          const path = args.path || '/Downloads';
+          return {
+            path,
+            parent: path === '/' ? null : '/',
+            separator: '/',
+            entries: ['Releases', 'atlas.yaml', 'debug.log', 'projects.zip'].map((name, i) => ({
+              name,
+              dir: !i,
+              size: 128 * i,
+              time: 1741123000,
+              path: path + '/' + name,
+            })),
+          };
+        }
+        if (cmd === 'cancel_listing') {
+          window.cancelTask?.();
+          return;
+        }
         if (cmd === 'plugin_catalog') return [];
         if (cmd === 'control') {
           if (args.op === 'snapshot')
@@ -112,8 +171,8 @@ try {
               recent,
               enabled: true,
               folders: [],
-              version: '0.6.5',
-              prefs: { font: 16, typeface: 'Consolas' },
+              version: '0.7.0',
+              prefs: { autoReconnect: true, font: 16, typeface: 'Consolas' },
               tools: [
                 docker,
                 clam,
@@ -187,6 +246,9 @@ try {
             return { headline: '2 个在线会话', rows: [['在线比例', '100%']] };
           const d = args.request.docker;
           window.operations.push(d.op);
+          if (d.op === 'stats')
+            return { stats: [{ id: 'b'.repeat(64), cpu: '13%', memory: '85 MiB / 2 GiB' }] };
+          if (d.op === 'details') return { details: 'healthy | bridge | /data → /app (ro)' };
           if (d.op === 'analyze') {
             window.logRequest = d;
             const stats = d.mode === 'summary';
@@ -225,11 +287,24 @@ try {
                   ],
             };
           }
+          if (d.op === 'list' && window.fleet)
+            return { summary: { headline: '容器测试' }, containers: window.fleet };
+          if (d.op === 'logs' && window.fleet) {
+            if (window.hold === d.id) await new Promise((resolve) => (window.releaseLog = resolve));
+            return {
+              logs: Array.from(
+                { length: 100 + (window.extra || 0) },
+                (_, i) => 'INFO container-' + Number.parseInt(d.id, 16) + ' line-' + i,
+              ).join('\n'),
+            };
+          }
           if (d.op === 'list')
             return {
               summary: { headline: '2 个容器 · 1 个运行中', rows: [] },
               containers: ['api', 'worker'].map((name, i) => ({
                 name,
+                project: 'atlas',
+                service: name,
                 id: (i ? 'a' : 'b').repeat(64),
                 state: i ? 'exited' : 'running',
                 status: i ? 'Exited (0)' : 'Up 3 hours',
@@ -245,6 +320,17 @@ try {
           throw Error('已取消操作');
         }
         if (cmd === 'open_session') {
+          window.openings.push({ id: args.device, tmux: args.tmux });
+          if (window.authFailure) {
+            setTimeout(() => {
+              args.output.onmessage(new TextEncoder().encode('Permission denied'));
+              window.events['session-end']({
+                payload: { id: 'session-' + args.device, code: 255 },
+              });
+            }, 80);
+            return 'session-' + args.device;
+          }
+          window.output = args.output;
           const teal = '\x1b[38;2;101;223;190m',
             blue = '\x1b[38;2;143;183;255m',
             gray = '\x1b[38;2;144;155;175m',
@@ -277,13 +363,26 @@ try {
           return 'session-' + args.device;
         }
         if (cmd === 'monitor' && args.enabled)
-          setTimeout(
-            () =>
-              args.channel.onmessage({ cpu: 12, memory: 5, total: 16, disk: 42, capacity: 100 }),
-            20,
-          );
+          setTimeout(() => {
+            for (const cpu of [15, 23, 19, 38, 27, 54, 34, 20, 10, 25, 17, 12])
+              args.channel.onmessage({ cpu, memory: 5, total: 16, disk: 42, capacity: 100 });
+          }, 20);
         if (cmd === 'files') {
           const r = args.request;
+          if (['upload', 'download'].includes(r.op)) {
+            window.fileJobs.push(r);
+            if (window.failOne) {
+              window.failOne = false;
+              throw Error('模拟传输失败');
+            }
+            if (window.holdTransfer) {
+              args.progress.onmessage(64);
+              await new Promise(
+                (_, reject) => (window.cancelTask = () => reject(Error('已取消传输'))),
+              );
+            }
+            return { size: 128 };
+          }
           if (r.op === 'read') {
             const content = r.path.endsWith('.md')
               ? '# Atlas · API\n\n## 快速开始\n\n服务配置位于 **config.yaml**。\n\n| 参数 | 默认值 |\n| --- | --- |\n| port | 8080 |\n| workers | 4 |\n\n> 修改配置后请检查日志。\n\n![图片](https://example.invalid/test.png) <script>alert(1)</script>'
@@ -296,6 +395,7 @@ try {
             return { size: r.content.length, revision: 'new' };
           }
           window.filesCalled++;
+          window.listPath = r.path;
           if (window.delayFiles) await new Promise((resolve) => (window.finishFiles = resolve));
           const path = '/home/dev/workspace';
           const entries = [
@@ -322,8 +422,34 @@ try {
       },
     };
   });
-  await page.goto(new URL('../dist/index.html', import.meta.url).href);
+  // Serve the bundle on one synthetic origin so the regex Worker has a same-origin script.
+  await page.context().route('https://terntty.test/**', (route) => {
+    const file = new URL(route.request().url()).pathname.slice(1);
+    if (!/^[a-z0-9.-]+\.(js|html|css|png)$/.test(file)) return route.abort();
+    return route.fulfill({ path: fileURLToPath(new URL('../dist/' + file, import.meta.url)) });
+  });
+  await page.goto('https://terntty.test/index.html');
   await page.locator('[data-act=connect]').first().waitFor();
+  await page.click('[data-act=settings]');
+  await page.selectOption('select[name=scale]', '125');
+  await page.waitForFunction(() => document.documentElement.style.zoom === '1.25');
+  assert.ok(
+    await page.evaluate(
+      () => document.querySelector('#status').getBoundingClientRect().bottom <= innerHeight + 2,
+    ),
+  );
+  await page.selectOption('select[name=scale]', '100');
+  await page.fill('#setting-search', '主题');
+  assert.equal(await page.isVisible('[data-act=sec-appearance]'), true);
+  assert.equal(await page.isVisible('[data-act=sec-commands]'), false);
+  await page.fill('#setting-search', '');
+  await page.click('#diagnostics');
+  assert.doesNotMatch(await page.innerText('#modal pre'), /atlas|example|dev@/i);
+  await page.keyboard.press('Escape');
+  await page.selectOption('select[name=language]', 'en');
+  await page.getByText('General', { exact: true }).waitFor();
+  await page.selectOption('select[name=language]', 'zh-CN');
+  await page.click('[data-act=home]');
   assert.equal(await page.isVisible('#plugin-rail'), false);
   assert.equal(await page.locator('[data-act=files],[data-tool]').count(), 0);
   assert.equal(await page.isVisible('#dock'), false);
@@ -332,11 +458,103 @@ try {
   assert.equal(await page.isVisible('#drawer'), false);
   await page.keyboard.press('Escape');
   await page.locator('#modal[open]').waitFor({ state: 'detached' });
+  if (process.env.TERN_PREVIEW) {
+    await page.click('[data-act=settings]');
+    await snap('general');
+    await page.click('[data-act=sec-appearance]');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.click('[data-scheme=system]');
+    await page.click('[data-theme="tern.bamboo"]');
+    await page.click('[data-theme="tern.nebula"]');
+    assert.equal(await page.locator('[data-theme][aria-pressed=true]').count(), 2);
+    await page.selectOption('[name=terminalTheme]', 'tern.lagoon');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.waitForSelector('html[data-mode=light]');
+    assert.match(await page.innerText('#scheme-caption'), /竹青/);
+    assert.equal(
+      await page.evaluate(() => document.documentElement.style.getPropertyValue('--terminal')),
+      '#101319',
+    );
+    await page.click('[data-theme="tern.paper"]');
+    await page.evaluate(() => (document.querySelector('#home').scrollTop = 0));
+    await page.waitForTimeout(200);
+    await snap('scheme');
+    await page.click('[data-act=home]');
+    await page.setViewportSize({ width: 920, height: 600 });
+    await snap('light-home');
+    assert(
+      await page.evaluate(
+        () =>
+          document.querySelector('#home').scrollWidth <=
+          document.querySelector('#home').clientWidth,
+      ),
+    );
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForSelector('html[data-mode=dark]');
+    await page.setViewportSize({ width: 1180, height: 660 });
+    await page.click('[data-act=settings]');
+    await page.click('[data-act=sec-appearance]');
+    assert.match(await page.innerText('#scheme-caption'), /星云/);
+    await page.click('[data-theme="tern.lagoon"]');
+    await page.click('[data-scheme=dark]');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.selectOption('[name=terminalTheme]', 'match');
+    await page.click('[data-act=home]');
+    assert.equal(await page.locator('html').getAttribute('data-mode'), 'dark');
+  }
   await snap('home');
   await page.locator('[data-act=connect]').first().click();
   const click = (sel) => page.locator(sel).first().click();
   await page.locator('#readings').getByText('12%').waitFor();
   assert.equal(await page.evaluate(() => window.filesCalled), 0);
+  await page.locator('[data-act=tab]').first().click({ button: 'right' });
+  await click('[data-pin-tab]');
+  await page.locator('[data-act=tab]').first().click({ button: 'right' });
+  await page.getByText('取消固定', { exact: true }).click();
+  await page.locator('[data-act=tab]').first().click({ button: 'right' });
+  await click('[data-detach]');
+  const mirror = await page.context().newPage();
+  mirror.setDefaultTimeout(6000);
+  await mirror.addInitScript(
+    (token) => (window.terminalView = token),
+    await page.evaluate(() => window.terminalToken),
+  );
+  await mirror.goto('https://terntty.test/mirror.html');
+  await mirror
+    .locator('footer')
+    .getByText(/返回原标签/)
+    .waitFor();
+  await mirror.keyboard.type('z');
+  await page.waitForFunction(() => window.inputs.includes('z'));
+  await mirror.close();
+  await page.bringToFront();
+  await click('#readings');
+  await page.locator('.metric-card').waitFor();
+  await snap('metrics');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+Shift+p');
+  await page.locator('#command-query').waitFor();
+  await snap('palette');
+  await page.fill('#command-query', '专注模式');
+  await page.press('#command-query', 'Enter');
+  await page.locator('body.focused').waitFor();
+  await page.keyboard.press('Control+Shift+p');
+  await page.fill('#command-query', '专注模式');
+  await page.press('#command-query', 'Enter');
+  await page.locator('body.focused').waitFor({ state: 'detached' });
+  assert.equal(await page.isVisible('#bar'), true);
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'first\nsecond');
+    document
+      .querySelector('.xterm-helper-textarea')
+      .dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+  });
+  await page.getByText('生产环境 · 确认粘贴').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => window.inputs.join('').includes('second')), false);
   await click('[data-act=launch]');
   await page.locator('[data-pick=wsl]').waitFor();
   await page.locator('[data-pick=local]').waitFor();
@@ -353,6 +571,7 @@ try {
     assert.equal(await page.isVisible('#modal'), false);
     return child;
   }
+  assert.equal(await page.locator('#readings .trend polyline').count(), 1);
   await snap('plugin-rail');
   await click('#plugin-rail [data-act=plugins]');
   await page.locator('#extension-float').waitFor();
@@ -372,7 +591,79 @@ try {
   await page.locator('#docker-log').getByText('listening', { exact: false }).waitFor();
   assert.equal(page.context().pages().length, 1);
   assert.equal(await page.locator('[data-container-op]').count(), 0);
+  assert.equal(await page.locator('[data-container]').count(), 1);
+  await click('[data-pin]');
+  await click('[data-level=warn]');
+  await page.fill('#log-search', '851');
+  await click('#docker-states [data-state=other]');
+  await click('[data-container]');
+  await page.locator('#docker-log').getByText('listening', { exact: false }).waitFor();
+  assert.equal(await page.inputValue('#log-search'), '');
+  const ops = await page.evaluate(() => window.operations.length);
+  await click('[data-view]');
+  assert.equal(await page.inputValue('#log-search'), '851');
+  assert.equal(await page.locator('[data-level=warn]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.evaluate(() => window.operations.length), ops);
+  await page.fill('#log-search', '');
+  await click('[data-level=all]');
+  await click('#docker-states [data-state=all]');
   await snap('docker');
+  await click('#docker-options');
+  await click('#docker-resources');
+  await page.locator('#containers').getByText(/13%/).waitFor();
+  await click('#docker-options');
+  await click('#container-details');
+  await page
+    .locator('#extra-details')
+    .getByText(/healthy/)
+    .waitFor();
+  await click('#container-details');
+  await click('#docker-compare');
+  await page
+    .locator('#docker-second pre')
+    .getByText(/listening/)
+    .waitFor();
+  await snap('compare');
+  await click('#docker-compare');
+  await click('#log-find-options');
+  await click('#log-wrap');
+  assert.equal(await page.locator('#docker-log').evaluate((n) => n.style.whiteSpace), 'pre');
+  await click('#log-clock');
+  assert.equal(
+    await page.locator('#docker-log').evaluate((n) => n.classList.contains('hide-time')),
+    true,
+  );
+  await click('#log-clock');
+  await click('#log-wrap');
+  await click('#log-case');
+  await page.fill('#log-search', 'ERR');
+  await click('#log-export');
+  assert.equal(await page.evaluate(() => window.exported.trim().split('\n').length), 2);
+  await click('#log-save-query');
+  assert.equal(await page.locator('#log-queries option').count(), 2);
+  await click('#log-next');
+  assert.match(await page.innerText('#log-position'), /2 \/ 2/);
+  await click('#log-case');
+  await click('#log-regex');
+  await page.fill('#log-search', 'ERR(OR)?\\s+Request');
+  await page.waitForFunction(() => document.querySelector('#log-position').innerText === '1 / 1');
+  assert.match(await page.innerText('#docker-log'), /Request timeout/);
+  await page.fill('#log-search', '[');
+  await page
+    .locator('#docker-status')
+    .getByText(/正则无效/)
+    .waitFor();
+  await click('#log-regex');
+  await page.fill('#log-search', '');
+  await click('#log-find-options');
+  assert(
+    await page.evaluate(() => {
+      const screen = document.querySelector('.xterm-screen').getBoundingClientRect();
+      const box = document.querySelector('.console').getBoundingClientRect();
+      return screen.bottom <= box.bottom + 1 && screen.right <= box.right + 1;
+    }),
+    'terminal cells must fit inside the pane with Docker open',
+  );
   await click('[data-level=error]');
   assert.equal(await page.locator('#docker-log .log-error').count(), 2);
   await page.fill('#log-search', 'error');
@@ -425,6 +716,12 @@ try {
   await click('#dock [data-act=float-dock]');
   await click('#dock [data-act=move-dock]');
   await page.locator('#desk.right').waitFor({ state: 'attached' });
+  await click('#docker-pick');
+  await page.fill('#docker-filter', 'worker');
+  assert.equal(await page.locator('[data-container]').count(), 1);
+  await click('[data-container]');
+  await click('[data-view]');
+  assert.equal(await page.inputValue('#log-search'), 'error');
   await snap('docker-right');
   const rightBox = await page.locator('#dock-stack').boundingBox();
   const deskBox = await page.locator('#desk').boundingBox();
@@ -460,6 +757,30 @@ try {
   await click('#dock [data-act=files]');
   await page.locator('[data-entry]').first().waitFor();
   await snap('workspace');
+  await click('[data-act=fs-split]');
+  await page.locator('.local-list .file').first().waitFor();
+  const left = await page.locator('#remote-pane').boundingBox(),
+    right = await page.locator('#local-pane').boundingBox();
+  assert.ok(right.x >= left.x + left.width - 1);
+  await snap('dual');
+  await click('[data-act=move-dock]');
+  await page.locator('#desk.right').waitFor();
+  assert.ok(
+    await page.evaluate(
+      () =>
+        document.querySelector('#local-pane').getBoundingClientRect().y >
+        document.querySelector('#remote-pane').getBoundingClientRect().y,
+    ),
+  );
+  await snap('files-right');
+  await click('[data-act=move-dock]');
+  await click('[data-act=fs-grid]');
+  await snap('grid');
+  await click('[data-act=fs-list]');
+  await page.fill('#local-filter', 'yaml');
+  assert.equal(await page.locator('.local-list .file').count(), 1);
+  await page.fill('#local-filter', '');
+  await click('[data-act=fs-split]');
   await page.locator('[data-entry]').first().click({ button: 'right' });
   await page.locator('[data-rename]').waitFor();
   await snap('files-menu');
@@ -472,7 +793,10 @@ try {
   await click('[data-act=fs-refresh]');
   await click('[data-act=fs-more]');
   assert.equal(await page.isDisabled('[data-rename]'), true);
-  await page.evaluate(() => window.finishFiles());
+  await page.evaluate(() => {
+    window.delayFiles = false;
+    window.finishFiles();
+  });
   await page.locator('.action-menu').waitFor({ state: 'detached' });
   await click('#dock [data-act=files]');
   assert.equal(await page.isVisible('#drawer'), false);
@@ -483,9 +807,16 @@ try {
   await page.locator('#doc-render h1').waitFor();
   assert.equal(await page.locator('#doc-render img,#doc-render script').count(), 0);
   await snap('markdown');
+  await click('#doc-min');
+  await page.getByText('config.yaml', { exact: true }).first().click();
+  await page.locator('.doc-tabs button').first().waitFor();
+  assert.equal(await page.locator('.doc-tabs button').count(), 2);
+  await page.locator('.doc-tabs button').first().click();
+  await page.locator('#doc-render h1').waitFor();
   await click('#doc-preview');
   await page.locator('.cm-content').waitFor();
   await click('#doc-close');
+  await click('#doc-min');
   await page.getByText('config.yaml', { exact: true }).first().click();
   await page.locator('.cm-content').waitFor();
   await snap('yaml');
@@ -499,8 +830,13 @@ try {
   await page.keyboard.type('3');
   await page.keyboard.press('Control+s');
   await page.locator('#doc-status').getByText('未覆盖', { exact: false }).waitFor();
+  await page.locator('.doc-diff code').first().waitFor();
+  await snap('diff');
   await click('#doc-min');
-  await click('#resume-document');
+  await page.evaluate(() => window.events['quit-request']({}));
+  await page.locator('#modal').getByText('返回文档').waitFor();
+  assert.equal(await page.evaluate(() => !!window.quitConfirmed), false);
+  await click('#modal [type=submit]');
   await click('#doc-close');
   await click('#modal [type=submit]');
   await page.locator('#document-window').waitFor({ state: 'detached' });
@@ -510,6 +846,112 @@ try {
   await click('[data-act=tab]');
   assert.equal(await page.isVisible('#drawer'), false);
   assert.equal(await page.evaluate(() => window.filesCalled), 3);
+  await click('#dock [data-act=files]');
+  await click('[data-act=fs-split]');
+  await page.locator('#local-pane .file').first().waitFor();
+  await page.fill('#local-path', '/pending');
+  await click('[data-act=fs-download]');
+  await page
+    .getByText(/按回车确认路径/)
+    .first()
+    .waitFor();
+  await page.fill('#local-path', '/Downloads');
+  await page.fill('#path', '/pending');
+  await click('[data-act=fs-send]');
+  assert.equal(await page.evaluate(() => window.fileJobs.length), 0);
+  await page.fill('#path', '/home/dev/workspace');
+  await page.evaluate(() => (window.holdTransfer = true));
+  await click('[data-act=fs-send]');
+  await click('#status [data-act=transfers]');
+  await page.locator('.job').getByText(/64 B/).waitFor();
+  assert.equal(await page.evaluate(() => window.workPending), true);
+  await page.evaluate(() => window.events['quit-request']({}));
+  await page.locator('#modal').getByText('查看传输').waitFor();
+  await page.keyboard.press('Escape');
+  await click('.job button');
+  await page.locator('.job').getByText('已取消').waitFor();
+  await page.evaluate(() => (window.holdTransfer = false));
+  await click('.job button');
+  await page.locator('.job').getByText(/完成/).waitFor();
+  await click('[data-hide]');
+  await page.locator('#list-progress').waitFor({ state: 'hidden' });
+  await click('#remote-pane .pick input');
+  await page.fill('#file-filter', 'README');
+  assert.match(await page.textContent('#send-remote'), /隐藏 1/);
+  await page.fill('#file-filter', '');
+  assert.equal(await page.locator('#remote-pane .pick input').first().isChecked(), true);
+  await page.locator('#remote-pane .pick input').nth(1).click();
+  await click('#send-remote');
+  await click('#modal [type=submit]');
+  await page.waitForFunction(() => window.fileJobs.length === 4);
+  const transfers = await page.evaluate(() => window.fileJobs);
+  assert.equal(transfers[0].path, '/home/dev/workspace/atlas.yaml');
+  assert.equal(transfers[3].local, '/Downloads/Cargo.toml');
+  await page
+    .locator('#remote-pane .file')
+    .filter({ hasText: 'README.md' })
+    .dragTo(page.locator('#local-pane'));
+  await page.waitForFunction(() => window.fileJobs.length === 5);
+  assert.equal(await page.evaluate(() => window.fileJobs.at(-1).local), '/Downloads/README.md');
+  await page.evaluate(() => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(['sample'], 'upload.txt'));
+    document
+      .querySelector('#remote-pane')
+      .dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+  });
+  await page.waitForFunction(() => window.fileJobs.at(-1)?.dropped);
+  assert.equal(
+    await page.evaluate(() => window.fileJobs.at(-1).path),
+    '/home/dev/workspace/upload.txt',
+  );
+  await page.locator('#list-progress').waitFor({ state: 'hidden' });
+  await page.evaluate(() => {
+    window.failOne = true;
+    const dataTransfer = new DataTransfer();
+    for (let i = 0; i < 105; i++) dataTransfer.items.add(new File(['x'], 'many-' + i));
+    document
+      .querySelector('#remote-pane')
+      .dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+  });
+  await click('#modal [type=submit]');
+  await page
+    .locator('.job button')
+    .getByText('重试', { exact: true })
+    .or(page.locator('.job button').filter({ hasText: '重试' }))
+    .first()
+    .waitFor();
+  assert.equal(await page.locator('.job button').count(), 1);
+  const beforeRetry = await page.evaluate(() => window.fileJobs.length);
+  await click('.job button');
+  await page.waitForFunction((n) => window.fileJobs.length === n + 1, beforeRetry);
+  assert.equal(
+    await page.evaluate(() => window.fileJobs.at(-1).name || window.fileJobs.at(-1).local),
+    'many-0',
+  );
+  await click('[data-hide]');
+  await page.locator('#list-progress').waitFor({ state: 'hidden' });
+  await click('[data-act=fs-get-dir]');
+  await click('#modal [type=submit]');
+  await page.waitForFunction(() => window.fileJobs.at(-1)?.folder);
+  await page.locator('#local-pane .file').first().waitFor();
+  await page.evaluate(() => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(['x'], 'README.md'));
+    document
+      .querySelector('#remote-pane')
+      .dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+  });
+  await page.selectOption('[name=collision]', 'rename');
+  await click('#modal [type=submit]');
+  await page.waitForFunction(() => window.fileJobs.at(-1)?.path.endsWith('README (2).md'));
+  await page.locator('#list-progress').waitFor({ state: 'hidden' });
+  await click('[data-act=fs-shell]');
+  await page.evaluate(() =>
+    window.output.onmessage(new TextEncoder().encode('\x1b]7;file://atlas/opt/logs\x07')),
+  );
+  await page.waitForFunction(() => window.listPath === '/opt/logs');
+  await click('#dock [data-act=dock-close]');
   await page.locator('[data-act=approvals]').click();
   await page.locator('[data-act=approve]').waitFor();
   assert.equal(await page.isVisible('#dock [data-act=files]'), true);
@@ -521,11 +963,81 @@ try {
   await click('#dock [data-act=docker]');
   const second = page;
   await second.locator('[data-container]').first().click();
+  await second.click('[data-container-op=restart]');
+  await second.locator('#docker-summary').getByText('已取消操作').waitFor();
+  assert.equal(await page.evaluate(() => window.operations.at(-1)), 'restart');
   await second.click('[data-container-op=stop]');
-  await second.locator('#docker-status').getByText('已取消操作').waitFor();
-  await second.locator('[data-container]').nth(1).click();
+  await second.locator('#docker-summary').getByText('已取消操作').waitFor();
+  await click('#docker-states [data-state=other]');
+  await second.locator('[data-container]').first().click();
   await second.locator('[data-container-op=start]').waitFor();
   assert.equal(await second.inputValue('#log-search'), '');
+  await page.evaluate(() => {
+    window.fleet = Array.from({ length: 120 }, (_, i) => ({
+      id: i.toString(16).padStart(64, '0'),
+      name: 'service-' + i,
+      image: 'example/api:stable',
+      state: i % 3 === 0 ? 'exited' : 'running',
+      status: 'demo',
+      ports: '',
+      created: 'today',
+    }));
+  });
+  await click('#docker-refresh');
+  await click('#docker-states [data-state=running]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-container]').length === 80);
+  const service = (n) => '[data-container="' + n.toString(16).padStart(64, '0') + '"]';
+  await click(service(1));
+  await page.locator('#docker-log').getByText('container-1 line-99', { exact: false }).waitFor();
+  await click('[data-pin]');
+  const savedPosition = await page.evaluate(() => {
+    document.querySelector('#docker-log').scrollTop = 75;
+    window.hold = window.fleet[2].id;
+    return document.querySelector('#docker-log').scrollTop;
+  });
+  assert.ok(savedPosition > 0);
+  await click(service(2));
+  await page.waitForFunction(() => !!window.releaseLog);
+  await click(service(4));
+  await click('[data-view]');
+  await page.evaluate(() => window.releaseLog());
+  await page.locator('#docker-refresh:enabled').waitFor();
+  assert.match(await page.innerText('#docker-log'), /container-1 line-99/);
+  assert.equal(await page.locator('#docker-log').evaluate((el) => el.scrollTop), savedPosition);
+  await page.fill('#docker-filter', 'service-119');
+  await page.press('#docker-filter', 'Enter');
+  await page.locator('#docker-log').getByText('container-119 line-99', { exact: false }).waitFor();
+  await page.fill('#docker-filter', '');
+  for (const n of [5, 7, 8, 10, 11, 13, 14, 16]) await click(service(n));
+  assert.equal(await page.locator('[data-view]').count(), 10);
+  await click('[data-view]');
+  assert.match(await page.innerText('#docker-log'), /container-1 line-99/);
+  await snap('docker-many');
+  await click('#log-follow');
+  await page.waitForFunction(() => !!window.liveLog);
+  await page.evaluate(() => {
+    window.liveLog.onmessage(
+      Array.from({ length: 100 }, (_, i) => 'INFO container-1 line-' + i).join('\n') + '\n',
+    );
+    document.querySelector('#docker-log').scrollTop = 10;
+  });
+  await page.locator('#log-new').waitFor();
+  await page.evaluate(() =>
+    window.liveLog.onmessage('INFO line-100\nINFO line-101\nINFO line-102\nINFO line-103\n'),
+  );
+  await page
+    .locator('#log-new')
+    .getByText(/新增 4 行/)
+    .waitFor();
+  await click('#log-new');
+  assert.match(await page.innerText('#docker-log'), /line-103/);
+  await click('#log-follow');
+  await page.evaluate(() => {
+    window.fleet = window.fleet.filter((c) => c.name !== 'service-1');
+  });
+  await click('#docker-refresh');
+  await page.waitForFunction(() => document.querySelectorAll('[data-view]').length === 9);
+  assert.equal(await page.locator('[data-view][aria-pressed=true]').count(), 1);
   await click('#dock [data-act=dock-close]');
   const overview = await openTool('sample.overview');
   await overview.getByText('在线比例').waitFor();
@@ -544,6 +1056,35 @@ try {
   await click('[data-act=launch]');
   await click('[data-pick=wsl]');
   assert.equal(await page.locator('[data-tab]').count(), 4);
+  await page.keyboard.press('Control+Shift+p');
+  await page.fill('#command-query', '保存工作空间');
+  await page.press('#command-query', 'Enter');
+  await page.fill('#modal input[name=name]', 'QA');
+  await click('#modal [type=submit]');
+  await click('[data-act=home]');
+  await click('[data-act=spaces]');
+  await page.getByText('打开工作空间 · QA').click();
+  await page.locator('#sessions').waitFor();
+  assert.equal(await page.locator('[data-tab]').count(), 4);
+  await click('[data-act=tab]');
+  await page.evaluate(() =>
+    window.events['session-end']({ payload: { id: 'session-demo', code: 255 } }),
+  );
+  await page.locator('.retry-state').first().waitFor();
+  await click('[data-act=stop-retry]');
+  assert.equal(await page.isVisible('.retry-state'), false);
+  await click('[data-act=reconnect]');
+  await page.locator('#readings').getByText('12%').waitFor();
+  await page.evaluate(() => {
+    window.authFailure = true;
+    window.events['session-end']({ payload: { id: 'session-demo', code: 255 } });
+  });
+  await page.waitForFunction(() => window.openings.length >= 6);
+  await page
+    .locator('.reopen:not([hidden]) .retry-state[hidden]')
+    .first()
+    .waitFor({ state: 'attached' });
+  assert.deepEqual(errors, []);
   console.log('Workspace, Docker, SFTP, launch picker passed');
 } finally {
   await browser.close();

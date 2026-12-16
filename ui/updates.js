@@ -1,5 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { $, app, dialog, esc, run, toast, bytes } from './common.js';
+import { hasTransfers } from './transfers.js';
 import { documentBusy } from './document.js';
 
 let checking = false,
@@ -52,6 +53,7 @@ function show() {
     async () => {
       if (!signed) return invoke('releases_page');
       if (restart) {
+        if (hasTransfers()) throw Error('请先结束传输任务');
         if (documentBusy()) throw Error('请先保存或关闭编辑中的文档');
         try {
           await invoke('install_update', { version });

@@ -15,8 +15,19 @@ if (!(Test-Path 'target/release/WebView2Loader.dll')) {
     if (!$dll) { throw 'WebView2Loader.dll was not found in the Cargo build output' }
     Copy-Item -LiteralPath $dll.FullName -Destination 'target/release/WebView2Loader.dll'
 }
+function Set-TernSignature([string]$Path){
+    if(!$env:TERN_WINDOWS_CERT_SHA1){return}
+    if($env:TERN_WINDOWS_CERT_SHA1 -notmatch '^[a-fA-F0-9]{40}$'){throw 'Invalid code-signing certificate identifier'}
+    $signTool=(Get-Command signtool.exe -ErrorAction Stop).Source
+    & $signTool sign /sha1 $env:TERN_WINDOWS_CERT_SHA1 /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $Path
+    if($LASTEXITCODE){throw 'Authenticode signing failed'}
+    & $signTool verify /pa /all $Path
+    if($LASTEXITCODE){throw 'Authenticode verification failed'}
+}
+Set-TernSignature 'target\release\terntty.exe'
 & $nsis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" packaging/windows.nsi
 if($LASTEXITCODE){throw "NSIS failed"}
+Set-TernSignature "release\TernTTY-$version-Windows-x64-Setup.exe"
 function Write-TernArchive([string]$outPath,[string]$prefix,[string[]]$paths){
  $tempFile="$outPath.$([Guid]::NewGuid()).tmp"
  $archive=[IO.Compression.ZipFile]::Open($tempFile,[System.IO.Compression.ZipArchiveMode]::Create)
@@ -41,7 +52,7 @@ function Write-TernArchive([string]$outPath,[string]$prefix,[string[]]$paths){
  [System.IO.File]::Move($tempFile,$outPath,$true)
 }
 $legal=@('LICENSE','NOTICE')
-$paths=$legal+@('CONTRIBUTING.md','CHANGELOG.md','SECURITY.md','README.en.md','tests/screenshots.mjs','docs/guide.md','docs/images/home.png','docs/images/workspace.png','docs/images/approval.png','.gitignore','README.md','package.json','package-lock.json','Cargo.toml','Cargo.lock','tauri.conf.json','build.mjs','build.rs','icons/terntty.png','capabilities/main.json','ui/themes.json','src/observe_linux.sh','src/docker_logs.py','tests/docker_logs.py','src/observe_windows.ps1','extensions/README.md','extensions/sakura.json','extensions/uptime.json','extensions/utc.json','tests/extensions.test.mjs','tests/ui.mjs')
+$paths=$legal+@('CONTRIBUTING.md','CHANGELOG.md','SECURITY.md','README.en.md','tests/screenshots.mjs','docs/guide.md','docs/images/home.png','docs/images/workspace.png','docs/images/approval.png','docs/images/dual.png','docs/images/docker.png','.gitignore','README.md','package.json','package-lock.json','Cargo.toml','Cargo.lock','tauri.conf.json','build.mjs','build.rs','icons/terntty.png','capabilities/main.json','ui/themes.json','src/observe_linux.sh','src/docker_logs.py','tests/docker_logs.py','src/observe_windows.ps1','extensions/README.md','extensions/sakura.json','extensions/uptime.json','extensions/utc.json','tests/extensions.test.mjs','tests/ui.mjs')
 $paths+=Get-ChildItem -Path '.\ui\*','.\src\*' -Include '*.rs','*.js','*.css','*.html' -File | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) }
 $extensions=@('extensions/clam.tern','extensions/logs.tern','extensions/overview.tern','extensions/docker.tern','extensions/index.json')
 $paths+=@('.gitattributes','src/release.pub')+$extensions

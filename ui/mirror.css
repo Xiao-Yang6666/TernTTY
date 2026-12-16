@@ -1,0 +1,17 @@
+body {
+  margin: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100vh;
+  padding: 10px;
+  box-sizing: border-box;
+  background: #101319;
+  color: #9ba8ba;
+  font: 12px system-ui;
+}
+footer {
+  padding-top: 6px;
+}
+#terminal {
+  overflow: hidden;
+}

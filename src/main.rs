@@ -3,6 +3,8 @@ mod appearance;
 mod backup;
 mod docker;
 mod docker_logs;
+mod folder_copy;
+mod local_files;
 mod mcp;
 mod plugin_windows;
 mod plugins;
@@ -201,8 +203,8 @@ async fn open_session(
     hub: State<'_, Hub>,
     sessions: State<'_, Sessions>,
     device: String,
-    cols: u16,
-    rows: u16,
+    size: [u16; 2],
+    tmux: bool,
     output: Channel<Response>,
 ) -> IpcResult<String> {
     let wsl = device == "@wsl";
@@ -227,11 +229,11 @@ async fn open_session(
     } else {
         String::new()
     };
-    let session = terminal::start(target, wsl, &prompt, cols, rows, output, move || {
+    let session = terminal::start(target, wsl, &prompt, size, tmux, output, move |code| {
         let old = state.lock().unwrap().remove(&key);
         drop(old);
         plugin_windows::disconnected(&app, &key);
-        let _ = app.emit("session-end", key);
+        let _ = app.emit("session-end", json!({"id":key,"code":code}));
     })
     .map_err(err)?;
     guard.insert(id.clone(), session);
@@ -317,6 +319,9 @@ async fn close_session(
 #[serde(default)]
 struct FileRequest {
     ticket: String,
+    dropped: bool,
+    folder: bool,
+    replace: bool,
     expected: Option<String>,
     device: String,
     op: String,
@@ -337,11 +342,13 @@ async fn files(
     hub: State<'_, Hub>,
     transfers: State<'_, Transfers>,
     listings: State<'_, Listings>,
+    drops: State<'_, local_files::DropFile>,
     request: FileRequest,
     progress: Channel<Value>,
 ) -> IpcResult<Value> {
     let ticket = request.ticket.clone();
     let listing = request.op == "list";
+    let transfer = matches!(request.op.as_str(), "upload" | "download");
     let task = async {
         let FileRequest {
             device,
@@ -355,6 +362,31 @@ async fn files(
         } = request;
         let (dev, secret) = hub.lock().unwrap().db.device(&device)?;
         ensure!(!path.contains('\0') && !to.contains('\0'), "路径无效");
+        let _staged;
+        let local = if request.dropped {
+            ensure!(op == "upload", "仅允许上传");
+            let (id, file) = drops.0.lock().unwrap().take().context("缺少待上传文件")?;
+            ensure!(ticket == id, "任务编号无效");
+            _staged = file;
+            Some(_staged.path().to_str().context("临时目录无效")?.to_owned())
+        } else {
+            local
+        };
+        if transfer {
+            let local_path = std::path::Path::new(local.as_deref().context("请指定本机文件")?);
+            ensure!(
+                local_path.is_absolute() && !ticket.is_empty(),
+                "本机路径或任务编号无效"
+            );
+            if request.folder {
+                ensure!(!request.dropped && !request.replace, "目录不能覆盖已有目标");
+            } else if op == "upload" {
+                ensure!(
+                    std::fs::symlink_metadata(local_path)?.is_file(),
+                    "只能上传普通文件"
+                );
+            }
+        }
         let cached = transfers.lock().unwrap().remove(&device);
         let mut client = match cached {
             Some(idle)
@@ -366,13 +398,21 @@ async fn files(
             }
             _ => sftp::Sftp::connect(&dev, &secret).await?,
         };
+        if transfer && !request.folder {
+            client.allow_resume(&dev, &secret);
+        }
         let last = Mutex::new(Instant::now());
-        let update = |bytes: u64| {
+        let update = |bytes: u64| -> Result<()> {
+            ensure!(
+                !transfer || listings.lock().unwrap().contains_key(&ticket),
+                "已取消传输"
+            );
             let mut timestamp = last.lock().unwrap();
             if timestamp.elapsed() > Duration::from_millis(150) {
                 let _ = progress.send(json!(bytes));
                 *timestamp = Instant::now();
             }
+            Ok(())
         };
         let response = match op.as_str() {
             "list" => {
@@ -387,9 +427,25 @@ async fn files(
                 let _ = progress.send(json!({"stage":"done"}));
                 Ok(json!({"path":resolved,"count":count}))
             }
+            "download" | "upload" if request.folder => {
+                folder_copy::transfer(
+                    &mut client,
+                    &path,
+                    local.as_deref().context("请选择目录")?,
+                    op == "upload",
+                    update,
+                )
+                .await
+            }
             "read" | "download" => {
                 let mut data = client
-                    .read(&path, local.as_deref(), sftp::TEXT_LIMIT, update)
+                    .read_to(
+                        &path,
+                        local.as_deref(),
+                        sftp::TEXT_LIMIT,
+                        op == "download" && request.replace,
+                        update,
+                    )
                     .await?;
                 if op == "read" {
                     data["revision"] = json!(sftp::text_revision(
@@ -415,7 +471,7 @@ async fn files(
                         &path,
                         local.as_deref(),
                         &content,
-                        op == "write",
+                        op == "write" || (op == "upload" && request.replace),
                         guard,
                         update,
                     )
@@ -427,6 +483,7 @@ async fn files(
             }
             _ => client.change(&op, &path, &to).await,
         };
+        client.finish_transfer();
         if response.is_ok() {
             transfers.lock().unwrap().insert(
                 device,
@@ -440,14 +497,18 @@ async fn files(
         }
         response
     };
-    if !listing {
+    if !listing && !transfer {
         return task.await.map_err(err);
     }
     let (cancel, cancelled) = tokio::sync::oneshot::channel();
     listings.lock().unwrap().insert(ticket.clone(), cancel);
-    let result = tokio::select! {
-        _=cancelled => Err("已取消读取".to_string()),
-        result=tokio::time::timeout(Duration::from_secs(60),task)=>result.context("目录读取超时，请重试").and_then(|v|v).map_err(err),
+    let result = if transfer {
+        task.await.map_err(err)
+    } else {
+        tokio::select! {
+            _=cancelled => Err("已取消读取".to_string()),
+            result=tokio::time::timeout(Duration::from_secs(60),task)=>result.context("目录读取超时，请重试").and_then(|v|v).map_err(err),
+        }
     };
     listings.lock().unwrap().remove(&ticket);
     result
@@ -515,18 +576,90 @@ fn single_instance() -> Result<Option<std::os::windows::io::OwnedHandle>> {
     }
 }
 
+#[tauri::command]
+fn work_pending(pending: bool) -> IpcResult<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::Threading::CreateMutexW;
+        static BUSY: Mutex<Option<OwnedHandle>> = Mutex::new(None);
+        let mut guard = BUSY.lock().map_err(|_| "无法更新任务状态")?;
+        if !pending {
+            *guard = None;
+        } else if guard.is_none() {
+            let name: Vec<_> = format!("Local\\TernTTY.Work.{}\0", std::process::id())
+                .encode_utf16()
+                .collect();
+            // SAFETY: the name is NUL-terminated, and the successful handle has a single owner.
+            unsafe {
+                let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+                if handle.is_null() {
+                    return Err("无法设置安装保护".into());
+                }
+                *guard = Some(OwnedHandle::from_raw_handle(handle));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = pending;
+    Ok(())
+}
+#[tauri::command]
+fn quit_confirmed(app: tauri::AppHandle) {
+    app.exit(0)
+}
+
+#[tauri::command]
+async fn terminal_view(app: tauri::AppHandle, token: String) -> IpcResult<()> {
+    let id = uuid::Uuid::parse_str(&token).map_err(|_| "窗口编号无效")?;
+    let label = format!("terminal-{id}");
+    if let Some(win) = app.get_webview_window(&label) {
+        win.unminimize()
+            .and_then(|_| win.set_focus())
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App("mirror.html".into()))
+        .title("TernTTY · 终端")
+        .inner_size(880., 560.)
+        .min_inner_size(420., 260.)
+        .initialization_script(format!("window.terminalView='{id}';"))
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn open_http(url: String) -> IpcResult<()> {
+    let dest = tauri::Url::parse(&url).map_err(|_| "无效网址")?;
+    if !matches!(dest.scheme(), "http" | "https")
+        || !dest.has_host()
+        || !dest.username().is_empty()
+        || dest.password().is_some()
+    {
+        return Err("仅支持 HTTP 或 HTTPS 链接".into());
+    }
+    webbrowser::open(dest.as_str()).map_err(|e| e.to_string())
+}
+
 fn app_commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         plugin_windows::open_plugin_window,
         plugin_windows::plugin_context,
         control,
         startup,
+        work_pending,
+        quit_confirmed,
+        terminal_view,
+        open_http,
         backup::backup_unlock,
         backup::backup_lock,
         backup::backup_action,
+        appearance::frame,
         appearance::window_style,
         appearance::import_pack,
         appearance::export_palette,
+        appearance::export_logs,
         plugins::plugin_info,
         plugins::plugin_manage,
         plugins::plugin_catalog,
@@ -535,6 +668,8 @@ fn app_commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
         updates::install_update,
         updates::releases_page,
         plugins::run_plugin,
+        plugins::live::follow_logs,
+        plugins::live::stop_follow,
         plugin_badge,
         open_session,
         monitor,
@@ -543,6 +678,8 @@ fn app_commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
         resize,
         close_session,
         cancel_listing,
+        local_files::stage_drop,
+        local_files::local_files,
         files
     ]
 }
@@ -552,6 +689,9 @@ fn with_window_handlers(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
         .on_window_event(|win, event| {
             if win.label() != "main" {
                 if matches!(event, tauri::WindowEvent::Destroyed) {
+                    if let Some(token) = win.label().strip_prefix("terminal-") {
+                        let _ = win.emit_to("main", "terminal-closed", token);
+                    }
                     win.state::<plugin_windows::Windows>().forget(win.label());
                 }
                 return;
@@ -616,8 +756,10 @@ fn run() -> Result<()> {
         .manage(hub.clone())
         .manage(Sessions::default())
         .manage(plugins::Jobs::default())
+        .manage(plugins::live::Live::default())
         .manage(updates::Pending::default())
         .manage(plugin_windows::Windows::default())
+        .manage(local_files::DropFile::default())
         .manage(Listings::default())
         .manage(transfers.clone())
         .setup(move |app| {
@@ -637,7 +779,10 @@ fn run() -> Result<()> {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show(app),
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        show(app);
+                        let _ = app.emit_to("main", "quit-request", ());
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -729,7 +874,7 @@ fn main() {
         #[cfg(windows)]
         {
             use windows_sys::Win32::UI::WindowsAndMessaging::*;
-            let text: Vec<u16> = format!("TernTTY 启动失败\n{error:#}")
+            let text: Vec<u16> = format!("TernTTY 启动失败\n{error:#}\n若缺少 WebView2，请安装或修复 Microsoft Edge WebView2 Evergreen Runtime。\nhttps://developer.microsoft.com/microsoft-edge/webview2/")
                 .encode_utf16()
                 .chain([0])
                 .collect();

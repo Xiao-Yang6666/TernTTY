@@ -40,10 +40,10 @@ async fn sftp_round_trip() -> Result<()> {
         client.agent(&overwrite).await?;
         let dir = tempfile::tempdir()?;
         let local = dir.path().join("download.txt");
-        client.read(&path, local.to_str(), 0, |_| {}).await?;
+        client.read(&path, local.to_str(), 0, |_| Ok(())).await?;
         ensure!(std::fs::read_to_string(&local)? == value, "下载内容不一致");
         client
-            .write(&path, local.to_str(), "", true, None, |_| {})
+            .write(&path, local.to_str(), "", true, None, |_| Ok(()))
             .await?;
         ensure!(
             client.agent(&read).await?["content"] == value,
@@ -51,18 +51,71 @@ async fn sftp_round_trip() -> Result<()> {
         );
         let rev = sftp::text_revision(&value);
         client
-            .write(&path, None, "edited\r\n", true, Some(&rev), |_| {})
+            .write(&path, None, "edited\r\n", true, Some(&rev), |_| Ok(()))
             .await?;
         ensure!(
             client
-                .write(&path, None, "stale", true, Some(&rev), |_| {})
+                .write(&path, None, "stale", true, Some(&rev), |_| Ok(()))
                 .await
                 .is_err(),
             "未拦截旧版本保存"
         );
         ensure!(
-            client.read(&path, None, 256, |_| {}).await?["content"] == "edited\r\n",
+            client.read(&path, None, 256, |_| Ok(())).await?["content"] == "edited\r\n",
             "文件内容异常"
+        );
+        let tree = dir.path().join("tree");
+        std::fs::create_dir(&tree)?;
+        std::fs::create_dir(tree.join("nested"))?;
+        std::fs::write(tree.join("nested").join("文件.txt"), "data")?;
+        let remote = format!("{root}/folder");
+        let roundtrip = async {
+            folder_copy::transfer(&mut client, &remote, tree.to_str().unwrap(), true, |_| {
+                Ok(())
+            })
+            .await?;
+            let dest = dir.path().join("downloaded");
+            folder_copy::transfer(&mut client, &remote, dest.to_str().unwrap(), false, |_| {
+                Ok(())
+            })
+            .await?;
+            ensure!(
+                std::fs::read(dest.join("nested").join("文件.txt"))? == b"data",
+                "目录传输失败"
+            );
+            Ok::<_, anyhow::Error>(())
+        }
+        .await;
+        let _ = client
+            .change("delete", &format!("{remote}/nested/文件.txt"), "")
+            .await;
+        let _ = client
+            .change("rmdir", &format!("{remote}/nested"), "")
+            .await;
+        client.change("rmdir", &remote, "").await?;
+        roundtrip?;
+        let large = vec![0xa5; 4 * 1024 * 1024 + 731];
+        std::fs::write(&local, &large)?;
+        client.allow_resume(&dev, "");
+        client.interrupt_after = Some(2);
+        client
+            .write(&path, local.to_str(), "", true, None, |_| Ok(()))
+            .await?;
+        let duplicate = client.read(&path, local.to_str(), 0, |_| Ok(())).await;
+        ensure!(duplicate.is_err(), "覆盖了本机同名文件");
+        let out = dir.path().join("中文 测试.bin");
+        client.allow_resume(&dev, "");
+        client.interrupt_after = Some(2);
+        client.read(&path, out.to_str(), 0, |_| Ok(())).await?;
+        ensure!(std::fs::read(&out)? == large, "分块校验失败");
+        let aborted = dir.path().join("cancel.bin");
+        ensure!(
+            client
+                .read(&path, aborted.to_str(), 0, |_| bail!("已取消传输"))
+                .await
+                .is_err()
+                && !aborted.exists(),
+            "取消后留下未完成的文件"
         );
         Ok::<_, anyhow::Error>(())
     }
@@ -101,7 +154,9 @@ async fn remote_read_only() -> Result<()> {
         .await?;
     ensure!(value["path"] == resolved, "分批读取路径不一致");
     println!("SFTP progressive list ok ({count} entries)");
-    let value = client.read("/etc/os-release", None, 65536, |_| {}).await?;
+    let value = client
+        .read("/etc/os-release", None, 65536, |_| Ok(()))
+        .await?;
     ensure!(
         value["size"].as_u64().is_some_and(|n| n > 0),
         "文件读取失败"
@@ -136,10 +191,10 @@ async fn terminal_interactive() -> Result<()> {
         },
         wsl,
         if local { "clock" } else { "" },
-        96,
-        28,
+        [96, 28],
+        false,
         output,
-        || {},
+        |_| {},
     )?;
     term.resize(100, 34)?;
     let mut data = String::new();

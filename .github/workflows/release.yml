@@ -64,12 +64,26 @@ jobs:
           echo 'TERN_MAC_TARGET=aarch64-apple-darwin' >> "$GITHUB_ENV"
       - name: Windows tests and installer
         if: runner.os == 'Windows'
+        env:
+          TERN_WINDOWS_CERT_SHA1: ${{ vars.TERN_WINDOWS_CERT_SHA1 }}
         shell: pwsh
         run: |
+          $env:TERN_PREVIEW = Join-Path $env:RUNNER_TEMP 'tern-screenshots'
+          node tests/ui.mjs
+          if ($LASTEXITCODE) { exit 1 }
+          node tests/screenshots.mjs
+          if ($LASTEXITCODE) { exit 1 }
+          rustup component add clippy rustfmt
+          cargo fmt --all --check
+          if ($LASTEXITCODE) { exit 1 }
+          cargo clippy --workspace --all-targets --release --locked -- -D warnings
+          if ($LASTEXITCODE) { exit 1 }
           cargo test --locked --release -p terntty
           if ($LASTEXITCODE) { exit 1 }
           choco install nsis -y --no-progress
+          if ($LASTEXITCODE) { exit 1 }
           ./packaging/windows.ps1
+          ./packaging/test-upgrade.ps1
       - name: Debian package
         if: runner.os == 'Linux'
         run: |
@@ -77,6 +91,9 @@ jobs:
           dpkg-deb --info release/*.deb
       - name: macOS disk image
         if: runner.os == 'macOS'
+        env:
+          APPLE_SIGN_IDENTITY: ${{ vars.APPLE_SIGN_IDENTITY }}
+          APPLE_NOTARY_PROFILE: ${{ vars.APPLE_NOTARY_PROFILE }}
         run: bash packaging/macos.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

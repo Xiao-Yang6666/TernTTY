@@ -28,6 +28,14 @@ Choose a [release](https://github.com/Xiao-Yang6666/TernTTY/releases/latest) and
 
 Choose **新建 SSH** to add your first connection. Clicking a connected device returns to its session. Select **文件** to load SFTP on demand. Use the plus button for recent connections and local shells or `Ctrl + Shift + D` to split the pane.
 
+## Everyday workflows
+
+- Press **Ctrl + Shift + P** to search actions and save a named workspace. Restore tabs, splits, remote directories and Docker tabs without storing terminal output. **Ctrl + Shift + J** toggles focus mode.
+- In Files, choose **Dual** to browse the SSH host on the left and this computer on the right. Drag files between panes or select several and use the transfer bar. Drag a folder between the two panes to copy its contents. Skip, rename or explicitly replace conflicting regular files. The transfer center supports cancellation and retry.
+- Docker supports Compose groups, resource samples, live logs, case-sensitive and regular expression searches, and a second log snapshot. Scrolling up pauses the display. Click the new-lines indicator to resume.
+- Mark production hosts to confirm multiline pastes. Reconnect on network loss is opt-in. Use the tmux action only on hosts that already have tmux installed.
+- An English preview for primary controls is available under Settings → General → Language. Some dialogs and plugin messages remain in Chinese.
+
 ## Approve an agent request
 
 Open the shield next to a device. Choose **只读** for read-only access and **逐次确认** to review every request. Enable **设置 → MCP 接入**, then copy the stdio or HTTP configuration into a trusted client. Keep its token private. Ask for `df -h` to try a read-only request.
@@ -44,7 +52,9 @@ The SSH toolbar keeps files, tunnels and Docker within reach even when the panel
 
 Docker 1.2.0 can expose read-only container lists, log search, summaries and context over MCP. Enable access per device in the plugin permissions. These tools are off by default and follow the device approval policy. See the [plugin SDK](https://github.com/Xiao-Yang6666/TernTTY-Plugins/blob/main/plugins/README.md) for the manifest and parameters.
 
-Encrypted backups support local storage, WebDAV, OneDrive, Google Drive, GitHub and Gitee. Cloud drives require desktop OAuth configuration. Use private repositories. Restore merges additions and asks about conflicts. SSH passwords, private key contents, MCP tokens and plugin binaries stay out of the archive. Reinstall and authorize plugins separately.
+Windows Setup creates a desktop shortcut by default. Background startup is opt-in. Upgrades preserve the two choices independently.
+
+Encrypted backups support local storage, WebDAV, OneDrive, Google Drive, GitHub and Gitee. Cloud drives require desktop OAuth configuration. Use private repositories. Named workspaces, language, remote folder bookmarks and container stars are included. Restore merges additions and asks about conflicts. SSH passwords, private key contents, MCP tokens and plugin binaries stay out of the archive. Reinstall and authorize plugins separately.
 
 ## Develop
 

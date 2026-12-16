@@ -2,9 +2,121 @@
   height: 100vh;
   background: var(--panel);
 }
+.docker {
+  container-type: inline-size;
+}
+#docker-view,
+.log-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 6px;
+}
+.log-view {
+  overflow: auto;
+}
+#docker-body .narrow,
+#docker-summary:empty {
+  display: none;
+}
+#docker-states {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--faint);
+  flex: none;
+}
+#docker-states button {
+  flex: 1 0 auto;
+  height: 24px;
+  font-size: 11px;
+  gap: 4px;
+  border-radius: 6px;
+}
+#docker-states span {
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+}
+#docker-states [aria-pressed='true'] {
+  background: var(--control);
+  color: var(--text);
+  box-shadow: var(--edge);
+}
+#container-tabs {
+  display: flex;
+  position: relative;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  align-items: center;
+}
+.container-tab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  border-radius: 7px;
+  padding-right: 3px;
+  height: 26px;
+}
+.container-tab:hover {
+  background: var(--hover);
+}
+.container-tab.chosen {
+  background: var(--soft);
+}
+.container-tab [data-view] {
+  padding: 0 6px 0 9px;
+  font-size: 12px;
+  height: 100%;
+}
+.container-tab [data-view] span {
+  max-width: clamp(86px, 18cqw, 190px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.container-tab.chosen [data-view] {
+  font-weight: 600;
+  color: var(--accent);
+}
+.container-tab [data-close-view] {
+  border-radius: 5px;
+  width: 18px;
+  height: 18px;
+}
+.container-tab [data-close-view]:hover {
+  background: var(--faint);
+}
+.container-tab [data-view] svg,
+[data-pin][aria-pressed='true'] svg,
+#containers em svg {
+  color: var(--warm);
+  fill: currentColor;
+}
+#docker-body [data-container-op='stop']:hover {
+  background: var(--dangerbg);
+  color: var(--red);
+}
+#docker-body #docker-meta .line {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#docker-body #docker-meta .line > #container-tabs {
+  flex: 1 1 95px;
+}
+#docker-body #docker-meta .line > [data-container-op] {
+  font-size: 12px;
+  padding: 0 8px;
+}
 #docker-body {
   display: grid;
-  grid-template-columns: clamp(200px, 24vw, 285px) minmax(0, 1fr);
+  grid-template-columns: clamp(220px, 24vw, 285px) minmax(0, 1fr);
+  position: relative;
   flex: 1;
   min-height: 0;
 }
@@ -18,7 +130,8 @@
   padding: 10px 12px;
 }
 #docker-body aside {
-  border-right: 1px solid var(--stroke);
+  border-right: 1px solid var(--faint);
+  background: var(--chrome);
 }
 #docker-body input,
 .docker select,
@@ -36,11 +149,17 @@
 }
 #containers {
   overflow: auto;
+  align-content: start;
+  scrollbar-width: thin;
+  min-height: 0;
   display: grid;
   gap: 4px;
 }
 #containers button {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  font-size: 13px;
+
   text-align: left;
   gap: 3px;
   justify-content: stretch;
@@ -51,9 +170,23 @@
   opacity: 1;
   cursor: progress;
 }
+#containers em {
+  font-size: 11px;
+  display: flex;
+  gap: 5px;
+  font-style: normal;
+  align-items: center;
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--muted);
+}
+#containers small {
+  grid-column: 1/-1;
+  font-size: 11px;
+  padding-left: 16px;
+}
 #containers strong,
-#containers small,
-#docker-meta h3 {
+#containers small {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -70,6 +203,9 @@
   color: var(--accent);
 }
 #docker-summary {
+  overflow: auto;
+  max-height: 33%;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: 12px;
 }
@@ -97,29 +233,30 @@
   margin: 0;
   border-radius: 8px;
   background: var(--bg);
-  font:
-    13px/1.65 Consolas,
-    monospace;
+  font: 12.5px/1.65 var(--mono);
   padding: 14px;
 }
-#docker-meta h3 {
-  font-size: 14px;
-  min-width: 0;
-}
 #docker-meta .line {
-  gap: 9px;
   min-height: 28px;
 }
-#docker-meta .line > :not(h3, .docker-host) {
+#docker-meta .line > :not(#container-tabs) {
   flex: none;
   white-space: nowrap;
 }
-#docker-meta .docker-host {
-  max-width: 21%;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
+#docker-body .container-state {
+  padding: 0 4px;
+}
+.container-state.active {
   color: var(--accent);
+}
+.read-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 2px 6px;
+  background: var(--faint);
+  border-radius: 5px;
 }
 #docker-info {
   font-size: 12px;
@@ -195,9 +332,9 @@
   border-radius: 5px;
 }
 #log-levels button[aria-pressed='true'] {
-  background: var(--lift);
   color: var(--text);
-  box-shadow: inset 0 -2px var(--accent);
+  box-shadow: var(--edge);
+  background: var(--control);
 }
 #log-levels button:hover {
   background: var(--hover);
@@ -226,7 +363,8 @@
   color: var(--muted);
 }
 #docker-log .log-error {
-  background: var(--dangerbg);
+  background: color-mix(in srgb, var(--red) 9%, transparent);
+  border-radius: 3px;
 }
 #docker-status {
   font-size: 11px;
@@ -244,14 +382,8 @@
   flex: 1;
   min-width: 0;
 }
-#docker-pick-row {
-  display: none;
-}
-#dock-stack #docker-meta .docker-host {
-  display: none;
-}
 #dock-stack #docker-body {
-  grid-template-columns: clamp(190px, 21cqw, 280px) minmax(0, 1fr);
+  grid-template-columns: clamp(222px, 21cqw, 280px) minmax(0, 1fr);
 }
 #dock-stack #docker-body aside,
 #dock-stack #docker-body section {
@@ -266,9 +398,7 @@
   padding: 6px 8px;
   gap: 1px;
 }
-#dock-stack #containers small:last-child {
-  display: none;
-}
+
 #dock-stack #docker-meta {
   max-height: 47%;
 }
@@ -276,34 +406,37 @@
   font-size: 10px;
   line-height: 1.2;
 }
-#dock-stack #docker-meta h3 {
-  font-size: 13px;
-}
+
 #dock-stack #docker-body .btn {
   height: 24px;
 }
-#dock-stack #docker-body #docker-meta:empty ~ #docker-log {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-}
 @container (max-width:865px) {
+  #docker-body,
   #dock-stack #docker-body {
     grid-template-columns: minmax(0, 1fr);
   }
-  #dock-stack #docker-body aside {
+  #docker-body aside {
     display: none;
   }
-  #dock-stack #docker-pick-row {
+  #docker-body .narrow {
+    display: inline-flex;
+  }
+  #docker-body.picking aside {
     display: flex;
+    grid-row: 1;
+    grid-column: 1;
   }
-  #dock-stack #docker-pick {
-    flex: 1;
-    min-width: 0;
-  }
-  #dock-stack #docker-meta .docker-host {
+  #docker-body.picking section {
     display: none;
+  }
+  #docker-body #docker-meta .line > #container-tabs {
+    min-width: 125px;
+  }
+  #docker-body #docker-meta .line {
+    row-gap: 3px;
+  }
+  #docker-body #docker-meta {
+    max-height: 45%;
   }
   #dock-stack #docker-body #log-levels {
     order: 5;
@@ -312,5 +445,134 @@
   #dock-stack #log-levels button {
     flex: 1;
     padding: 0 3px;
+  }
+}
+#docker-body #docker-prefs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 11px;
+  color: var(--muted);
+}
+#docker-prefs label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#docker-body #docker-prefs input {
+  width: 14px;
+  height: 14px;
+}
+#docker-body #docker-prefs select,
+#docker-body #docker-second select {
+  height: 24px;
+  min-width: 0;
+  width: auto;
+  flex: 1;
+  font-size: 12px;
+  padding: 0 4px;
+}
+#docker-body aside:has(#docker-prefs:not([hidden])) {
+  overflow-y: auto;
+}
+#docker-body aside:has(#docker-prefs:not([hidden])) #containers {
+  min-height: 64px;
+}
+#containers button.compose-group {
+  color: var(--muted);
+  font-size: 11px;
+  background: var(--faint);
+}
+#docker-body #log-follow,
+#log-advanced button,
+#log-new {
+  padding: 0 7px;
+  font-size: 12px;
+  height: 24px;
+  border-radius: 6px;
+}
+#log-advanced button {
+  background: var(--faint);
+}
+#log-advanced [aria-pressed='true'],
+#log-follow[aria-pressed='true'],
+#docker-compare[aria-pressed='true'],
+#log-new,
+#log-find-options[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--soft);
+}
+#docker-log .found {
+  background: var(--warmbg);
+  outline: 1px solid var(--warm);
+}
+#docker-view:has(#docker-second) {
+  flex-direction: row;
+}
+#docker-second {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+#docker-second pre {
+  padding: 6px 10px;
+  margin: 0;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12.5px/1.48 var(--mono);
+  background: var(--bg);
+  border-radius: 8px;
+  user-select: text;
+}
+#docker-second .log-error {
+  color: var(--red);
+}
+#docker-second .log-warn {
+  color: var(--warm);
+}
+#docker-second .log-time {
+  color: var(--muted);
+}
+.log-view {
+  position: relative;
+}
+#log-new {
+  position: absolute;
+  bottom: 24px;
+  right: 16px;
+  background: var(--control);
+  box-shadow: var(--edge);
+}
+#docker-log.hide-time .log-time {
+  display: none;
+}
+#log-queries {
+  max-width: 110px;
+  font-size: 11px;
+}
+#containers [data-container]:has(.trend) {
+  height: auto;
+}
+#containers .trend {
+  color: var(--accent);
+  font: 10px var(--mono);
+}
+#log-advanced {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
+  flex: none;
+}
+@container (max-width:1100px) {
+  #docker-body #docker-search {
+    gap: 3px;
+  }
+  #docker-body #log-levels button {
+    padding: 0 5px;
   }
 }

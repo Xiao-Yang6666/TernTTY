@@ -1,3 +1,4 @@
+import { t, locale, language } from './locale.js';
 import { invoke } from '@tauri-apps/api/core';
 import { backupPage, leaveBackup } from './backup.js';
 import { startUpdates, renderUpdates } from './updates.js';
@@ -8,7 +9,7 @@ import '@xterm/xterm/css/xterm.css';
 import './style.css';
 import { renderRail, resetTools, windowAlerts } from './tools.js';
 import { extensionsPage, toggleExtensions, closeExtensions } from './extensions.js';
-import { loadAppearance, appearancePage, renderWidgets } from './appearance.js';
+import { uiTheme, loadAppearance, appearancePage, renderWidgets } from './appearance.js';
 import { listen } from '@tauri-apps/api/event';
 import {
   $,
@@ -22,6 +23,8 @@ import {
   dialog,
   field,
   confirmAction,
+  actionMenu,
+  notices,
   modal,
   run,
   toast,
@@ -30,7 +33,9 @@ import {
 } from './common.js';
 import {
   active,
+  detach,
   panes,
+  write,
   newTab,
   openTarget,
   closeTab,
@@ -42,12 +47,34 @@ import {
   sessionAction,
   showSearch,
 } from './sessions.js';
-import { securityContent, securityPage, securityAction, queuePanel, poll } from './security.js';
-import { tree, bindTree, addDevice, deviceAction } from './devices.js';
-import { minimizeDocument } from './document.js';
+import {
+  setupSearch,
+  securityContent,
+  securityPage,
+  securityAction,
+  queuePanel,
+  poll,
+} from './security.js';
+import { palette, toggleFocus, restoreTabs } from './commands.js';
+import { tree, bindTree, addDevice, deviceAction, environmentBadge } from './devices.js';
+import { minimizeDocument, documentBusy, showPending } from './document.js';
+import { showTransfers, paintTransfers, hasTransfers } from './transfers.js';
 import { fileAction } from './files.js';
 import { syncWorkspace, dismissPanel, workspaceAction } from './workspace.js';
 const nameOf = (p) => p?.dev?.name || (p?.wsl ? 'WSL' : windows() ? 'PowerShell' : '本地终端');
+async function initFrame() {
+  if (!['windows', 'macos'].includes(app.platform)) return;
+  if (!(await invoke('frame', { action: 'init' }))) return;
+  document.documentElement.dataset.frame = app.platform;
+  const bar = $('#bar');
+  bar.onmousedown = (e) => {
+    if (e.button === 0 && !e.target.closest('button,[data-tab]')) {
+      e.preventDefault();
+      run(() => invoke('frame', { action: e.detail === 2 ? 'maximize' : 'drag' }));
+    }
+  };
+  renderBar();
+}
 export function refreshHome() {
   if (app.page === 'home' && $('#groups')) tree();
 }
@@ -56,22 +83,72 @@ export function renderBar() {
   const terminal = app.page === 'term';
   const tabScroll = $('#tabs')?.scrollLeft || 0;
   $('#bar').innerHTML = `<div id="tabs">
-    <button class="tab-btn ${app.page === 'home' ? 'on' : ''}" data-act="home" title="首页">${icon('House')}首页</button>
-    ${app.page === 'security' ? '<button class="tab-btn on" data-act="settings">' + icon('Settings') + '设置</button>' : ''}
+    <button class="tab-btn ${app.page === 'home' ? 'on' : ''}" data-act="home" title="首页">${icon('House')}${t('首页')}</button>
+    ${app.page === 'security' ? '<button class="tab-btn on" data-act="settings">' + icon('Settings') + t('设置') + '</button>' : ''}
     ${app.tabs
       .map(
         (
           tab,
         ) => `<div draggable="true" data-tab="${tab.id}" class="tab-btn ${terminal && tab === app.current ? 'on' : ''}">
-      <button data-act="tab" title="${esc(tab.title || nameOf(tab.active))}"><i class="dot ${tab.active.ready ? 'live' : ''}"></i><span>${esc(tab.title || nameOf(tab.active))}</span>${tab.panes.length > 1 ? icon('Columns2', 13) : ''}</button>
+      <button data-act="tab" title="${esc(tab.title || nameOf(tab.active))}">${tab.pinned ? icon('Star', 12) : ''}<i class="dot ${tab.active.ready ? 'live' : ''}"></i><span>${esc(tab.title || nameOf(tab.active))}</span>${environmentBadge(device(tab.active.dev?.id))}${tab.panes.length > 1 ? icon('Columns2', 13) : ''}</button>
       ${tab === app.current && terminal ? btn('rename-tab', 'Pencil', '重命名标签 F2') : ''}${btn('close-tab', 'X', '关闭标签')}</div>`,
       )
       .join('')}</div>
-    ${btn('launch', 'Plus', '新建连接 Ctrl Shift T')}`;
+    ${btn('launch', 'Plus', '新建连接 Ctrl Shift T')}${document.documentElement.dataset.frame === 'windows' ? '<div class="caption push">' + btn('frame-minimize', 'Minus', '最小化') + btn('frame-maximize', 'Square', '最大化或还原') + btn('frame-close', 'X', '关闭到托盘') + '</div>' : ''}`;
   $('#tabs').scrollLeft = tabScroll;
   if (terminal) $('#tabs .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   for (const el of $$('[data-tab]')) {
+    el.oncontextmenu = (e) => {
+      e.preventDefault();
+      const tab = app.tabs.find((t) => t.id === el.dataset.tab),
+        p = tab.active;
+      const others = app.tabs.filter((t) => t !== tab && !t.pinned);
+      actionMenu($('[data-act=tab]', el), [
+        ['copy-tab', '复制当前终端', 'Copy', () => newTab(p.dev, '', p.wsl, { tmux: p.tmux })],
+        [
+          'pin-tab',
+          tab.pinned ? '取消固定' : '固定标签',
+          'Star',
+          () => {
+            tab.pinned = !tab.pinned;
+            app.tabs.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+            saveLayout();
+            renderBar();
+          },
+        ],
+        ['detach', '在独立窗口操作', 'ExternalLink', () => detach(p), !p.id],
+        ['title', '重命名标签', 'Pencil', () => rename(tab)],
+        [
+          'others',
+          '关闭其他未固定标签',
+          'X',
+          () =>
+            confirmAction('关闭其他标签', '将关闭 ' + others.length + ' 个标签及其隧道。', () => {
+              for (const t of others) for (const pane of [...t.panes]) closePane(pane, true);
+              selectTab(tab);
+            }),
+          !others.length,
+        ],
+        [
+          'broadcast',
+          '向多个终端发送…',
+          'Terminal',
+          broadcast,
+          panes().filter((p) => p.ready && p.dev).length < 2,
+        ],
+      ]);
+    };
+    el.ondblclick = (e) => {
+      if (e.target.closest('[data-act=tab]')) toggleFocus();
+    };
     el.ondragstart = (e) => e.dataTransfer.setData('text/plain', el.dataset.tab);
+    el.ondragend = (e) => {
+      if (
+        e.dataTransfer.dropEffect === 'none' &&
+        (e.clientX < 0 || e.clientY < 0 || e.clientX > innerWidth || e.clientY > innerHeight)
+      )
+        run(() => detach(app.tabs.find((t) => t.id === el.dataset.tab)?.active));
+    };
     el.ondragover = (e) => e.preventDefault();
     el.ondrop = (e) => {
       e.preventDefault();
@@ -87,6 +164,48 @@ export function renderBar() {
   }
 }
 
+function broadcast() {
+  const targets = panes()
+    .filter((p) => p.ready && p.dev)
+    .map((p) => ({ p, id: p.id, prod: device(p.dev.id)?.environment === 'prod' }));
+  dialog(
+    '向多个终端发送',
+    targets
+      .map(
+        ({ p, prod }, i) =>
+          '<label class="check"><input type="checkbox" name="target" value="' +
+          i +
+          '">' +
+          esc(p.dev.name) +
+          ' · ' +
+          esc(p.tab.title || address(p.dev)) +
+          (prod ? ' · 生产' : '') +
+          '</label>',
+      )
+      .join('') +
+      '<label>发送一行并回车<input name="line" autocomplete="off" required></label><small>仅发送本次输入，不同步后续键盘输入。请确认各终端都在等待命令。</small>',
+    '发送',
+    (form) => {
+      const chosen = form.getAll('target').map((i) => targets[i]),
+        line = form.get('line');
+      if (!chosen.length || !line.trim() || /[\x00-\x1f\x7f]/.test(line))
+        throw Error('请选择终端并输入一行文本');
+      const submit = () => {
+        if (chosen.some(({ p, id }) => p.closed || !p.ready || p.id !== id))
+          throw Error('会话已改变，请重新选择');
+        for (const { p } of chosen) write(p, line + '\r');
+      };
+      if (chosen.some((x) => x.prod))
+        confirmAction(
+          '确认发送到生产环境',
+          chosen.map((x) => x.p.dev.name).join('、') + ' · ' + line,
+          submit,
+        );
+      else submit();
+    },
+  );
+}
+window.addEventListener('container-alert', (e) => toast(e.detail, true));
 export function renderStatus() {
   const p = app.page === 'term' && active();
   const live = panes().filter((p) => p.ready).length;
@@ -94,11 +213,12 @@ export function renderStatus() {
   $('#status').innerHTML = `${
     p
       ? `<span>${icon('Terminal', 13)}${p.ready ? (p.dev ? 'SSH' : nameOf(p)) : p.state === 'offline' ? '已断开' : '正在连接'}</span><span>${p.term.cols} × ${p.term.rows}</span><span>UTF-8</span>${btn('complete', 'ListFilter', '命令补全 Alt /', '补全', 'text')}`
-      : `<span>TernTTY · v${app.version}</span><span>${app.devices.length} 台设备 · ${live} 个活跃会话</span>`
+      : `<span class="version">TernTTY ${app.version}</span><span>${locale() === 'en' ? app.devices.length + ' hosts · ' + live + ' active' : app.devices.length + ' 台设备 · ' + live + ' 个活跃会话'}</span>`
   }
-    <span id="widgets" hidden></span><i class="push"></i><button id="update-hint" hidden></button><button data-act="security"><i class="dot ${app.enabled && !app.error ? 'live' : ''}"></i>MCP ${app.error ? '异常' : app.enabled ? '运行中' : '已暂停'}</button>
-    <button data-act="approvals">${icon('Bell', 14)}待审批 ${app.queue.length}</button>
+    <span id="widgets" hidden></span><i class="push"></i>${btn('notices', 'History', '通知中心')}${btn('palette', 'Command', '命令面板 Ctrl Shift P')}${btn('transfers', 'FolderSync', '传输任务')}<button id="update-hint" hidden></button><button data-act="security"><i class="dot ${app.enabled && !app.error ? 'live' : ''}"></i>MCP ${app.error ? '异常' : app.enabled ? t('运行中') : t('暂停')}</button>
+    <button data-act="approvals">${icon('Bell', 14)}${t('待审批')}${app.queue.length ? `<b>${app.queue.length}</b>` : ''}</button>
     ${btn('settings', 'Settings', '设置')}`;
+  paintTransfers();
   renderWidgets();
   renderUpdates();
 }
@@ -106,7 +226,7 @@ function launcher() {
   modal.className = 'launcher';
   modal.setAttribute('aria-label', '新建连接');
   modal.innerHTML = `<div class="heading"><h2>新建连接</h2>${btn('cancel', 'X', '关闭')}</div>
-    <div class="pick-body"><div class="searchbox">${icon('Search')}<input id="pick-search" autofocus autocomplete="off" placeholder="搜索设备、分组或输入 user@host:port" aria-label="查找连接"></div>
+    <div class="pick-body"><div class="searchbox">${icon('Search')}<input id="pick-search" autofocus autocomplete="off" placeholder="${t('搜索设备、分组或输入 user@host:port')}" aria-label="查找连接"></div>
     <div class="pick-actions">
       <button data-pick="local">${icon('SquareTerminal')}${windows() ? 'PowerShell' : '本地终端'}</button>
       ${windows() ? `<button data-pick="wsl">${icon('Terminal')}WSL</button>` : ''}
@@ -172,19 +292,26 @@ function launcher() {
   modal.showModal();
   search.focus();
 }
+// Draw the flight lines once, using the active palette at paint time.
+const flightLines = Array.from(
+  { length: 21 },
+  (_, i) =>
+    `<path d="M0 ${49 + i * 0.7} C100 ${47 - i * 1.6} 142 ${98 - i * 1.1} 238 ${46 - i * 0.75} S340 ${4 + i * 4} 460 ${31 + i * 1.6}"/>`,
+).join('');
 function workspace() {
   return `<div class="launch">
-    <div class="wordmark"><img src="terntty.png" alt=""><h1>TernTTY</h1></div>
+    <div class="wordmark"><img src="terntty.png" alt=""><h1>TernTTY</h1><svg class="flight" aria-hidden="true" viewBox="0 0 460 92" preserveAspectRatio="none">${flightLines}</svg></div>
     <form id="quick" class="searchbox">${icon('Search', 18)}
-    <input id="search-dev" placeholder="搜索设备、分组或输入 user@host:port" aria-label="搜索或连接" autocomplete="off" spellcheck="false">
-    <kbd>Ctrl K</kbd><button title="连接" aria-label="连接">${icon('CornerDownLeft')}</button></form>
+    <input id="search-dev" placeholder="${t('搜索设备、分组或输入 user@host:port')}" aria-label="搜索或连接" autocomplete="off" spellcheck="false">
+    <kbd>${app.platform === 'macos' ? '⌘ K' : 'Ctrl K'}</kbd><button title="连接" aria-label="连接">${icon('CornerDownLeft')}</button></form>
     <div class="launch-actions">${btn('add', 'Server', '添加 SSH 设备', '新建 SSH')}
       ${btn('local', 'SquareTerminal', '新建本地终端', windows() ? 'PowerShell' : '本地终端')}
       ${windows() ? btn('wsl', 'Terminal', '新建 WSL 终端', 'WSL') : ''}</div>
     <div class="list-head">
-      <button data-act="recent">最近连接</button>
-      <button data-act="devices">全部设备 <small>${app.devices.length}</small></button>
-      ${btn('stars', 'Star', '仅显示收藏', '', 'push')}${btn('new-group', 'FolderPlus', '新建设备组')}
+      <div class="device-switch"><button data-act="recent">${t('最近连接')}</button>
+      <button data-act="devices">${t('全部设备')} <small>${app.devices.length}</small></button></div>
+      ${btn('spaces', 'FolderOpen', '工作空间', '', 'push')}
+      ${btn('stars', 'Star', '仅显示收藏', '', '')}${btn('new-group', 'FolderPlus', '新建设备组')}
     </div>
     <div id="groups"></div>
   </div>`;
@@ -214,18 +341,23 @@ function quickConnect(value) {
 
 function preferences() {
   const check = (key, title, help, defaultOn = true) =>
-    `<label class="pref"><span>${title}<small>${help}</small></span><input type="checkbox" name="${key}" ${(app.prefs[key] ?? defaultOn) ? 'checked' : ''}></label>`;
+    `<label class="pref"><span>${t(title)}<small>${help}</small></span><input type="checkbox" name="${key}" ${(app.prefs[key] ?? defaultOn) ? 'checked' : ''}></label>`;
   $('#security-content').innerHTML = `<div class="prefs">
-    <h3>软件更新</h3><div class="pref"><span>TernTTY v${esc(app.version)}<small id="update-state"></small></span><button class="btn" id="update-check">检查更新</button><button class="btn primary" id="update-view" hidden></button></div>
+    <label class="pref"><span>语言 · Language<small>英文预览仅覆盖主要操作，部分说明和插件仍显示中文。</small></span><select name="language"><option value="zh-CN">简体中文</option><option value="en" ${locale() === 'en' ? 'selected' : ''}>English · Preview</option></select></label>
+    <label class="pref"><span>界面缩放</span><select name="scale">${[90, 100, 110, 125, 150].map((n) => '<option value="' + n + '" ' + (n === (app.prefs.scale || 100) ? 'selected' : '') + '>' + n + '%</option>').join('')}</select></label>
+    ${check('highContrast', '高对比度', '提高次要文字、边界和键盘焦点的可见性', false)}
+    <div class="pref"><span>帮助与反馈<small>仅复制版本、平台、会话数量和功能状态，可先预览。</small></span><button class="btn" id="diagnostics">诊断信息</button><button class="btn" id="shortcuts">快捷键</button></div>
+    <h3>${t('软件更新')}</h3><div class="pref"><span>TernTTY v${esc(app.version)}<small id="update-state"></small></span><button class="btn" id="update-check">${t('检查更新')}</button><button class="btn primary" id="update-view" hidden></button></div>
     ${check('autoUpdate', '自动检查更新', '启动后和每隔 24 小时检查应用，在插件中心检查官方插件。不会自动安装。')}
-    <h3>启动</h3>
-    <label class="pref"><span>登录系统时启动 TernTTY<small>在后台运行，不自动连接 SSH 设备。</small></span><input name="autostart" type="checkbox" disabled></label>
-    <label class="pref"><span>启动时开启 MCP<small>下次启动时生效。当前服务可在 MCP 接入中单独启停。</small></span><input name="mcpStart" type="checkbox" ${app.mcpStart ? 'checked' : ''}></label>
-    <div class="pref"><span>新手引导<small>选择外观、创建连接或恢复备份。</small></span><button class="btn" id="guide">重新查看</button></div>
-    <h3>终端</h3>
+    <h3>${t('启动')}</h3>
+    <label class="pref"><span>${t('登录系统时启动 TernTTY')}<small>在后台运行，不自动连接 SSH 设备。</small></span><input name="autostart" type="checkbox" disabled></label>
+    <label class="pref"><span>${t('启动时开启 MCP')}<small>下次启动时生效。当前服务可在 MCP 接入中单独启停。</small></span><input name="mcpStart" type="checkbox" ${app.mcpStart ? 'checked' : ''}></label>
+    <div class="pref"><span>${t('新手引导')}<small>选择外观、创建连接或恢复备份。</small></span><button class="btn" id="guide">${t('重新查看')}</button></div>
+    <h3>${t('终端')}</h3>
     ${check('completion', '命令补全', '输入时显示建议，Alt + / 可随时唤起')}
+    ${check('autoReconnect', '网络断开后重连', '已登录的 SSH 会话意外断开后最多尝试三次，认证失败时停止', false)}
     ${check('restore', '恢复会话', '启动时重新打开上次的标签和分屏', false)}
-    <h3>SSH 工作区</h3>
+    <h3>${t('SSH 工作区')}</h3>
     ${check('dockRight', '文件和隧道放在右侧', '默认在终端下方，也可通过面板位置按钮随时切换', false)}
     ${check('autoFiles', '自动打开文件', '默认关闭，点击「文件」时加载 SFTP 目录', false)}
     ${check('metrics', '设备性能', '在当前 SSH 会话中每 5 秒读取 Linux 处理器、内存和磁盘用量')}
@@ -233,6 +365,66 @@ function preferences() {
     <small>设置自动保存 · 关闭窗口后保留会话，退出托盘程序将断开连接。</small>
   </div>`;
   renderUpdates();
+  $('#diagnostics').onclick = () => {
+    const info = JSON.stringify(
+      {
+        version: app.version,
+        platform: app.platform,
+        language: locale(),
+        sessions: panes().length,
+        connected: panes().filter((p) => p.ready).length,
+        tools: app.tools?.length,
+        mcp: !!app.enabled,
+        pendingTransfers: hasTransfers(),
+        unsaved: documentBusy(),
+      },
+      null,
+      2,
+    );
+    dialog('诊断信息预览', '<pre>' + esc(info) + '</pre>', '复制', () =>
+      navigator.clipboard.writeText(info),
+    );
+  };
+  $('#shortcuts').onclick = () => {
+    const keys = {
+      p: '命令面板',
+      j: '专注模式',
+      t: '新建连接',
+      k: '返回首页',
+      w: '关闭终端',
+      f: '终端搜索',
+      d: '左右分屏',
+    };
+    dialog(
+      '自定义快捷键',
+      '<small>Ctrl / ⌘ + Shift + 字母，清空后恢复默认</small>' +
+        Object.entries(keys)
+          .map(
+            ([key, label]) =>
+              '<label class="pref">' +
+              label +
+              '<input style="width:72px" maxlength="1" name="' +
+              key +
+              '" value="' +
+              esc(app.prefs.shortcuts?.[key] || key) +
+              '"></label>',
+          )
+          .join(''),
+      '保存',
+      async (f) => {
+        const shortcuts = Object.fromEntries(
+          Object.keys(keys).map((k) => [k, f.get(k).toLowerCase() || k]),
+        );
+        const letters = Object.values(shortcuts);
+        if (
+          letters.some((x) => !/[a-z]/.test(x) || ['c', 'v'].includes(x)) ||
+          new Set(letters).size !== letters.length
+        )
+          throw Error('请选择不重复的英文字母，C 和 V 保留给剪贴板');
+        await saveAppearance({ shortcuts });
+      },
+    );
+  };
   $('#guide').onclick = welcome;
   const startup = $('[name=autostart]');
   run(async () => {
@@ -243,6 +435,14 @@ function preferences() {
     run(async () => {
       const el = e.target;
       const key = el.name;
+      if (key === 'scale' || key === 'highContrast')
+        return saveAppearance({ [key]: key === 'scale' ? Number(el.value) : el.checked });
+      if (key === 'language') {
+        await saveAppearance({ language: el.value });
+        language(el.value);
+        render();
+        return;
+      }
       const value =
         el.type === 'checkbox' ? el.checked : Math.max(10, Math.min(28, Number(el.value)));
       if (key === 'autostart' || key === 'mcpStart') {
@@ -336,6 +536,7 @@ export function render() {
   if (terminal) return;
   $('#home').innerHTML = app.page === 'home' ? workspace() : securityPage();
   if (app.page === 'security') {
+    setupSearch();
     if (app.security === 'general') preferences();
     else if (app.security === 'backup') backupPage();
     else if (app.security === 'appearance') appearancePage();
@@ -360,6 +561,30 @@ export async function reload() {
   const snapshot = await call('snapshot');
   Object.assign(app, snapshot);
   app.prefs ||= {};
+  const legacy = {};
+  if (!app.prefs.language) legacy.language = locale();
+  const readLegacy = (key) => {
+    try {
+      const values = JSON.parse(localStorage.getItem(key));
+      return Array.isArray(values) ? values : [];
+    } catch {
+      return [];
+    }
+  };
+  if (!app.prefs.workspaces) legacy.workspaces = readLegacy('workspaces');
+  for (const key of ['directories', 'docker-stars']) {
+    if (app.prefs[key]) continue;
+    legacy[key] = Object.fromEntries(
+      app.devices
+        .map(({ id }) => [id, readLegacy(key + ':' + id)])
+        .filter(([, values]) => values.length),
+    );
+  }
+  if (Object.keys(legacy).length) {
+    Object.assign(app.prefs, legacy);
+    await call('prefs', app.prefs);
+  }
+  language(app.prefs.language);
   loadAppearance();
   resetTools();
   app.recent ??= [
@@ -394,6 +619,7 @@ async function act(target) {
   const dev = device(id);
   const tab = app.tabs.find((t) => t.id === target.closest('[data-tab]')?.dataset.tab);
 
+  if (action.startsWith('frame-')) return invoke('frame', { action: action.slice(6) });
   if (action.startsWith('fs-')) return fileAction(action, target);
   if (
     action.startsWith('sec-') ||
@@ -401,6 +627,32 @@ async function act(target) {
   )
     return securityAction(action, id);
   switch (action) {
+    case 'notices':
+      return dialog(
+        '通知中心',
+        notices
+          .map(
+            (n) =>
+              '<p class="break ' +
+              (n.failed ? 'danger' : '') +
+              '"><small>' +
+              new Date(n.at).toLocaleTimeString() +
+              '</small> ' +
+              esc(n.message) +
+              '</p>',
+          )
+          .join('') || '<p>本次运行暂无通知</p>',
+        '清空',
+        () => {
+          notices.length = 0;
+        },
+      );
+    case 'palette':
+      return palette();
+    case 'spaces':
+      return palette('spaces');
+    case 'transfers':
+      return showTransfers();
     case 'rename-tab':
       rename(tab);
       break;
@@ -507,6 +759,17 @@ document.addEventListener(
   (e) => {
     if (modal.open || $('.action-menu')) return;
     const key = e.key.toLowerCase();
+    if (
+      key === 'escape' &&
+      document.body.classList.contains('focused') &&
+      !e.target.closest('.find') &&
+      !$('.suggestions:not([hidden])')
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleFocus();
+      return;
+    }
     if (e.target.closest('#document-window')) return;
     if ($('#extension-float')) {
       if (key === 'escape') {
@@ -530,7 +793,8 @@ document.addEventListener(
       rename(app.current);
       return;
     }
-    if (!e.ctrlKey) return;
+    if (!e.ctrlKey && !(app.platform === 'macos' && e.metaKey && (e.shiftKey || key === 'k')))
+      return;
     if (key === 'k' && !e.shiftKey && app.page !== 'term') {
       e.preventDefault();
       home(true);
@@ -538,15 +802,21 @@ document.addEventListener(
     }
     if (!e.shiftKey) return;
     const action = {
-      p: () => home(true),
+      p: () => palette(),
+      j: toggleFocus,
       t: launcher,
       k: () => home(true),
       w: () => app.page === 'term' && closePane(active()),
       f: () => app.page === 'term' && showSearch(),
       d: () => app.page === 'term' && newTab(active().dev, 'row', active().wsl),
-    }[key];
+    }[
+      app.prefs.shortcuts
+        ? Object.keys(app.prefs.shortcuts).find((k) => app.prefs.shortcuts[k] === key)
+        : key
+    ];
     if (action) {
       e.preventDefault();
+      e.stopPropagation();
       action();
     }
   },
@@ -555,25 +825,41 @@ document.addEventListener(
 run(async () => {
   await initSessions();
   await reload();
+  run(initFrame);
   startUpdates();
 
   home();
+  let pending = false;
+  window.addEventListener('work-change', () => {
+    const value = hasTransfers() || documentBusy();
+    if (value === pending) return;
+    pending = value;
+    run(() => invoke('work_pending', { pending: value }));
+  });
+  await listen('quit-request', () =>
+    run(async () => {
+      if (!documentBusy() && !hasTransfers() && !modal.open) return invoke('quit_confirmed');
+
+      if (modal.open) return toast('请先完成或取消当前操作');
+      const docs = documentBusy();
+      dialog(
+        '退出前还有未完成的工作',
+        docs
+          ? '有未保存或正在读写的文档，请处理后再退出。'
+          : '传输仍在进行，请等待完成或在任务中心取消。',
+        docs ? '返回文档' : '查看传输',
+        () => {
+          if (docs) showPending();
+          else if (!$('#transfer-center')) showTransfers();
+        },
+      );
+    }),
+  );
   await listen('plugin-alerts', ({ payload }) => windowAlerts(payload));
   await listen('queue-updated', () => run(poll));
   if (app.firstRun) welcome();
   if (!app.firstRun && !app.background && app.prefs.restore && Array.isArray(app.layout)) {
-    for (const tab of app.layout) {
-      let count = 0;
-      for (const id of tab.ids) {
-        if (id && id !== '@wsl' && !device(id)) continue;
-        const opened = newTab(device(id), count++ ? tab.direction : '', id === '@wsl');
-        if (opened && tab.title) {
-          opened.title = tab.title;
-          renderBar();
-          saveLayout();
-        }
-      }
-    }
+    await restoreTabs(app.layout);
   }
   setInterval(() => run(poll), 3000);
   run(poll);
@@ -582,11 +868,11 @@ function welcome() {
   dialog(
     '欢迎使用 TernTTY',
     `<section class="welcome">
- <p>先选一个喜欢的配色。你随时可以在设置里切换。</p>
+ <p>${app.prefs.followSystem ? '当前跟随系统外观。选择其他配色后将固定使用该主题。' : '先选一个喜欢的配色，之后可以在设置中切换为跟随系统。'}</p>
  <div class="welcome-grid">${themes
    .map(
      (t) => `<label style="background:${t.ui.panel};color:${t.ui.text};--tone:${t.ui.accent}">
- <input type="radio" name="theme" value="${t.id}" ${t.id === app.prefs.theme ? 'checked' : ''}>
+ <input type="radio" name="theme" value="${t.id}" ${t.id === uiTheme().id ? 'checked' : ''}>
  <strong>${esc(t.name)}</strong><code>❯ <i>ssh</i> demo</code></label>`,
    )
    .join('')}</div>
@@ -606,8 +892,7 @@ function welcome() {
     '开始使用',
     async (data) => {
       const theme = data.get('theme');
-      if (theme && theme !== app.prefs.theme)
-        await saveAppearance({ theme, terminalTheme: 'match' });
+      if (theme && theme !== uiTheme().id) await saveAppearance({ theme, terminalTheme: 'match' });
       await finish();
       const next = data.get('next');
       if (next === 'restore') {
@@ -624,6 +909,7 @@ function welcome() {
   );
   async function finish() {
     if (app.firstRun) {
+      if (app.prefs.followSystem) await saveAppearance({ followSystem: true });
       await call('welcome_done');
       app.firstRun = false;
     }

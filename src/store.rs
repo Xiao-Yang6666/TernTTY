@@ -162,6 +162,11 @@ pub struct Device {
     pub key: String,
     pub jump: String,
     pub favorite: bool,
+    pub environment: String,
+    pub timeout: u16,
+    pub keepalive: u16,
+    pub font_size: u8,
+    pub color_scheme: String,
     pub access: Access,
     pub mode: Mode,
     pub root: String,
@@ -181,6 +186,11 @@ impl Default for Device {
             key: String::new(),
             jump: String::new(),
             favorite: false,
+            environment: String::new(),
+            timeout: 12,
+            keepalive: 25,
+            font_size: 0,
+            color_scheme: String::new(),
             access: Access::Off,
             mode: Mode::Auto,
             root: String::new(),
@@ -207,6 +217,18 @@ impl Device {
             && self.auth == other.auth
     }
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            (3..=120).contains(&self.timeout)
+                && (5..=300).contains(&self.keepalive)
+                && matches!(self.font_size, 0 | 10..=28)
+                && self.color_scheme.len() <= 120
+                && !self.color_scheme.chars().any(char::is_control),
+            "连接或显示参数无效"
+        );
+        ensure!(
+            matches!(self.environment.as_str(), "" | "dev" | "test" | "prod"),
+            "环境标记无效"
+        );
         ensure!(
             identifier(&self.host) && (self.user.is_empty() || identifier(&self.user)),
             "请输入有效的主机名或 SSH 别名，用户名单独填写"

@@ -17,6 +17,8 @@ use std::{
 use tauri::State;
 use wasmi::{Config, EnforcedLimits, Engine, Linker, Module, StoreLimitsBuilder};
 
+#[path = "docker_follow.rs"]
+pub mod live;
 #[path = "plugin_mcp.rs"]
 pub mod mcp_tools;
 

@@ -7,7 +7,16 @@
   --subtle: color-mix(in srgb, var(--text) 66%, var(--muted));
   --lift: color-mix(in srgb, var(--panel), var(--text) 6%);
   --faint: color-mix(in srgb, var(--bg), var(--text) 8%);
-  --stroke: color-mix(in srgb, var(--panel), var(--text) 15%);
+  --stroke: color-mix(in srgb, var(--panel), var(--text) 12%);
+  --control: color-mix(in srgb, var(--panel) 93%, var(--text));
+  --surface: color-mix(in srgb, var(--panel) 85%, var(--bg));
+  --chrome: color-mix(in srgb, var(--panel) 65%, var(--bg));
+  --edge: inset 0 1px 0 #ffffff0a, 0 1px 2px #0002;
+  --elevation: 0 10px 36px #0003, 0 2px 8px #0002;
+  --shade: #05090e88;
+  --radius: 8px;
+  --mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  --ease: cubic-bezier(0.22, 0.7, 0.25, 1);
   --hover: color-mix(in srgb, var(--text) 6%, transparent);
   --focus: color-mix(in srgb, var(--accent) 14%, transparent);
   --toggle: color-mix(in srgb, var(--panel), var(--text) 28%);
@@ -16,6 +25,11 @@
   --warmbg: color-mix(in srgb, var(--warm) 13%, var(--panel));
 }
 :root[data-mode='light'] {
+  --control: var(--panel);
+  --surface: var(--panel);
+  --edge: 0 1px 2px #1c33450e, 0 0 0 1px #1c334507;
+  --elevation: 0 14px 40px #25395917, 0 3px 8px #2539590a;
+  --shade: #28304736;
   --red: #b72c43;
   --warm: #975400;
   --blue: #285f9c;
@@ -28,6 +42,55 @@
 #appearance,
 #extensions {
   padding-bottom: 24px;
+}
+.scheme {
+  padding: 15px 17px;
+  background: var(--surface);
+  border: 1px solid var(--faint);
+  border-radius: 13px;
+  margin-bottom: 21px;
+}
+.scheme .line {
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.scheme h3,
+#appearance h3 {
+  font-size: 14px;
+}
+.scheme small {
+  display: block;
+  margin-top: 6px;
+}
+.scheme-choices {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--faint);
+}
+.scheme-choices button {
+  font-size: 12px;
+  gap: 6px;
+  padding: 0 13px;
+  height: 27px;
+  border-radius: 7px;
+}
+.scheme-choices [aria-pressed='true'] {
+  background: var(--control);
+  color: var(--text);
+  box-shadow: var(--edge);
+}
+.scheme-choices [aria-pressed='true'] svg {
+  color: var(--accent);
+}
+.theme-name > span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #appearance > .line > button {
   font-size: 12px;
@@ -64,7 +127,7 @@
   justify-content: space-between;
   overflow: hidden;
 }
-.swatch[aria-pressed='false'] svg {
+.swatch[aria-pressed='false'] .theme-name > svg {
   visibility: hidden;
 }
 .swatch div {
@@ -153,9 +216,8 @@
   .type-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .subtabs {
-    flex-wrap: wrap;
-    gap: 8px 14px;
+  .subtabs .btn {
+    flex-basis: 22%;
   }
 }
 @media (max-width: 1080px) {

@@ -59,9 +59,11 @@ writeFileSync('icons/pending.png', PNG.sync.write(icon));
 mkdirSync('dist', { recursive: true });
 copyFileSync('icons/icon.png', 'dist/terntty.png');
 copyFileSync('ui/index.html', 'dist/index.html');
+copyFileSync('ui/mirror.html', 'dist/mirror.html');
 copyFileSync('ui/plugin.html', 'dist/plugin.html');
+copyFileSync('ui/log-search.js', 'dist/log-search.js');
 await build({
-  entryPoints: ['ui/app.js', 'ui/plugin.js'],
+  entryPoints: ['ui/app.js', 'ui/plugin.js', 'ui/mirror.js'],
   outdir: 'dist',
   bundle: true,
   minify: true,

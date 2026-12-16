@@ -10,6 +10,8 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Operation {
     List,
+    Stats,
+    Details { id: String },
     Logs { id: String, tail: u16 },
     Analyze { mode: Mode, query: Query },
     Start { id: String },
@@ -22,6 +24,8 @@ fn valid_id(id: &str) -> bool {
 impl Operation {
     pub fn title(&self) -> &'static str {
         match self {
+            Self::Details { .. } => "Docker 容器详情",
+            Self::Stats => "Docker 资源用量",
             Self::List => "Docker 容器列表",
             Self::Logs { .. } => "Docker 容器日志",
             Self::Analyze { mode, .. } => mode.title(),
@@ -66,7 +70,18 @@ impl Operation {
                 "/usr/bin/docker logs --timestamps --tail {tail} {id} 2>&1"
             ));
         }
-        Ok("/usr/bin/docker ps -a --no-trunc --format '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}\t{{.Ports}}\t{{.CreatedAt}}'".into())
+        if let Self::Details { id } = self {
+            ensure!(valid_id(id), "容器 ID 无效");
+            // Project only display fields. Never return environment variables or raw inspect data.
+            let template = r#"{{if .State.Health}}{{.State.Health.Status}}{{else}}—{{end}} | {{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{$v.IPAddress}}  {{end}} | {{range .Mounts}}{{.Source}} → {{.Destination}} ({{if .RW}}rw{{else}}ro{{end}})  {{end}}"#;
+            return Ok(format!(
+                "/usr/bin/docker inspect --type container --format '{template}' {id}"
+            ));
+        }
+        if matches!(self, Self::Stats) {
+            return Ok("/usr/bin/docker stats --no-stream --no-trunc --format '{{.ID}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}'".into());
+        }
+        Ok("/usr/bin/docker ps -a --no-trunc --format '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}\t{{.Ports}}\t{{.CreatedAt}}\t{{.Label \"com.docker.compose.project\"}}\t{{.Label \"com.docker.compose.service\"}}'".into())
     }
     pub async fn confirm(&self, app: &tauri::AppHandle, dev: &Device) -> Result<()> {
         let Some((_, id)) = self.write() else {
@@ -93,14 +108,26 @@ impl Operation {
 fn containers(text: &str) -> Result<Value> {
     let mut list = vec![];
     for line in text.lines().filter(|l| !l.is_empty()) {
-        let mut cols = line.splitn(7, '\t');
+        let mut cols = line.splitn(9, '\t');
         let id = cols.next().unwrap_or_default();
         ensure!(valid_id(id), "Docker 返回了无法识别的容器 ID");
         let [name, image, state, status, ports, created] = std::array::from_fn(|_| cols.next());
         let created = created.context("Docker 输出格式不受支持")?;
-        list.push(json!({"id":id,"name":name,"image":image,"state":state,"status":status,"ports":ports,"created":created}));
+        list.push(json!({"id":id,"name":name,"image":image,"state":state,"status":status,"ports":ports,"created":created,"project":cols.next().unwrap_or_default(),"service":cols.next().unwrap_or_default()}));
     }
     Ok(json!({"containers":list}))
+}
+fn stats(text: &str) -> Result<Value> {
+    let mut rows = vec![];
+    for line in text.lines().filter(|l| !l.is_empty()) {
+        let parts: Vec<_> = line.split('\t').collect();
+        ensure!(
+            parts.len() == 4 && valid_id(parts[0]),
+            "无法解析 Docker 资源用量"
+        );
+        rows.push(json!({"id":parts[0],"cpu":parts[1],"memory":parts[2],"percent":parts[3]}));
+    }
+    Ok(json!({"stats":rows}))
 }
 pub async fn collect(dev: &Device, secret: &str, op: &Operation) -> Result<Value> {
     if let Operation::Analyze { mode, query } = op {
@@ -127,6 +154,8 @@ pub async fn collect(dev: &Device, secret: &str, op: &Operation) -> Result<Value
     );
     match op {
         Operation::List => containers(&out),
+        Operation::Stats => stats(&out),
+        Operation::Details { .. } => Ok(json!({"details":out.trim()})),
         Operation::Logs { .. } => Ok(json!({"logs":out})),
         _ => Ok(json!({"ok":true})),
     }
@@ -174,6 +203,19 @@ mod tests {
                 [0]["name"],
             "api"
         );
+        assert_eq!(
+            containers(&format!(
+                "{id}\tweb\timage\trunning\tUp\t\ttoday\tshop\tapi"
+            ))
+            .unwrap()["containers"][0]["project"],
+            "shop"
+        );
+        assert_eq!(
+            stats(&format!("{id}\t2%\t1GiB / 4GiB\t25%")).unwrap()["stats"][0]["cpu"],
+            "2%"
+        );
+        assert!(stats("bad input").is_err());
+        assert!(Operation::Stats.check(&Access::Read).is_ok());
         assert!(containers("noise").is_err());
     }
 }

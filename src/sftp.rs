@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use tokio::{
     fs::File,
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
     process::{Child, ChildStdin, ChildStdout},
     time::timeout,
 };
@@ -20,8 +20,8 @@ pub fn text_revision(text: &str) -> String {
         .encode(ring::digest::digest(&ring::digest::SHA256, text.as_bytes()))
 }
 const BLOCK: usize = 32768;
-const FILE: u32 = 0o100000;
-const DIR: u32 = 0o040000;
+pub(crate) const FILE: u32 = 0o100000;
+pub(crate) const DIR: u32 = 0o040000;
 const LINK: u32 = 0o120000;
 const READ: u8 = 5;
 const WRITE: u8 = 6;
@@ -119,6 +119,9 @@ pub struct Sftp {
     input: ChildStdin,
     output: ChildStdout,
     seq: u32,
+    retry: Option<(Device, String)>,
+    #[cfg(test)]
+    pub interrupt_after: Option<usize>,
 }
 impl Sftp {
     pub async fn connect(dev: &Device, secret: &str) -> Result<Self> {
@@ -139,6 +142,9 @@ impl Sftp {
             output: child.stdout.take().unwrap(),
             _child: child,
             seq: 0,
+            retry: None,
+            #[cfg(test)]
+            interrupt_after: None,
         };
         if let Err(err) = client.request(1, &[], 2).await {
             let msg = timeout(Duration::from_secs(1), diagnostics)
@@ -156,6 +162,24 @@ impl Sftp {
         Ok(client)
     }
 
+    pub fn allow_resume(&mut self, dev: &Device, secret: &str) {
+        self.retry = Some((dev.clone(), secret.to_owned()));
+    }
+    pub fn finish_transfer(&mut self) {
+        self.retry = None;
+    }
+    async fn reconnect_once(&mut self, error: anyhow::Error) -> Result<()> {
+        if !(error.is::<std::io::Error>() || error.is::<tokio::time::error::Elapsed>()) {
+            return Err(error);
+        }
+        let Some((dev, secret)) = self.retry.take() else {
+            return Err(error);
+        };
+        *self = Self::connect(&dev, &secret)
+            .await
+            .context("断点续传连接失败")?;
+        Ok(())
+    }
     fn append_request(&mut self, buf: &mut Vec<u8>, op: u8, body: &[u8]) -> u32 {
         self.seq = self.seq.wrapping_add(1);
         let id = if op == 1 { 3 } else { self.seq };
@@ -191,6 +215,34 @@ impl Sftp {
         .context("SFTP 请求超时")?
     }
 
+    // Keep in-flight memory bounded. Consume the entire window before checking
+    // statuses so a failed block cannot leave replies for the next operation.
+    async fn exchange(&mut self, batch: &[u8], ids: &[u32]) -> Result<Vec<Packet>> {
+        #[cfg(test)]
+        if let Some(n) = self.interrupt_after.as_mut() {
+            if *n == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset).into());
+            }
+            *n -= 1;
+        }
+        timeout(Duration::from_secs(30), async {
+            self.input.write_all(batch).await?;
+            self.input.flush().await?;
+            let mut packets = std::collections::HashMap::new();
+            for _ in ids {
+                let (id, packet) = self.receive().await?;
+                ensure!(
+                    ids.contains(&id) && packets.insert(id, packet).is_none(),
+                    "SFTP 数据块编号异常"
+                );
+            }
+            ids.iter()
+                .map(|id| packets.remove(id).context("缺少数据块"))
+                .collect()
+        })
+        .await
+        .context("SFTP 传输超时")?
+    }
     // Desktop browsing needs both the canonical path and a directory handle.
     // Send independent requests together and match replies even if reordered.
     async fn open_directory(&mut self, path: &str) -> Result<(String, Vec<u8>)> {
@@ -280,7 +332,7 @@ impl Sftp {
                 }
                 entries.push(
                     json!({"name":name,"size":size,"time":mtime,"dir":mode&0o170000==DIR,
-                    "link":mode&0o170000==LINK,"mode":format!("{:03o}",mode&0o777)}),
+                    "link":mode&0o170000==LINK,"regular":mode&0o170000==FILE,"mode":format!("{:03o}",mode&0o777)}),
                 );
                 total += 1;
                 ensure!(total <= 20000, "目录超过 20000 项");
@@ -295,9 +347,24 @@ impl Sftp {
         path: &str,
         local: Option<&str>,
         limit: usize,
-        progress: impl Fn(u64),
+        progress: impl Fn(u64) -> Result<()>,
     ) -> Result<Value> {
-        let prefix = self.handle(path, 1).await?;
+        self.read_to(path, local, limit, false, progress).await
+    }
+    pub async fn read_to(
+        &mut self,
+        path: &str,
+        local: Option<&str>,
+        limit: usize,
+        replace: bool,
+        progress: impl Fn(u64) -> Result<()>,
+    ) -> Result<Value> {
+        let mut prefix = self.handle(path, 1).await?;
+        let initial = if self.retry.is_some() && local.is_some() {
+            self.request(8, &prefix, ATTRS).await?.attrs()?.into()
+        } else {
+            None
+        };
         let temp = match local {
             Some(dest) => Some(tempfile::NamedTempFile::new_in(
                 Path::new(dest).parent().context("下载路径无效")?,
@@ -310,33 +377,73 @@ impl Sftp {
             .transpose()?;
         let mut offset = 0u64;
         let mut result = vec![];
-        loop {
-            let mut buf = prefix.clone();
-            buf.extend(offset.to_be_bytes());
-            number(&mut buf, BLOCK as u32);
-            let mut reply = self.request(READ, &buf, DATA).await?;
-            if reply.kind == 0 {
-                break;
+        'download: loop {
+            let mut batch = Vec::new();
+            let mut ids = Vec::new();
+            for n in 0..if target.is_some() { 8 } else { 1 } {
+                let mut buf = prefix.clone();
+                buf.extend((offset + n * BLOCK as u64).to_be_bytes());
+                number(&mut buf, BLOCK as u32);
+                ids.push(self.append_request(&mut batch, READ, &buf));
             }
-            let data = reply.bytes()?;
-            ensure!(!data.is_empty(), "SFTP 空数据块");
-            if let Some(out) = target.as_mut() {
-                out.write_all(&data).await?;
-            } else {
-                ensure!(result.len() + data.len() <= limit, "文件超出文本预览上限");
-                result.extend(&data);
+            let replies = match self.exchange(&batch, &ids).await {
+                Ok(replies) => replies,
+                Err(error) if initial.is_some() => {
+                    progress(offset)?;
+                    self.reconnect_once(error).await?;
+                    prefix = self.handle(path, 1).await?;
+                    let current = self.request(8, &prefix, ATTRS).await?.attrs()?;
+                    ensure!(
+                        initial == Some(current)
+                            && current.1 & 0o170000 == FILE
+                            && current.2 > 0
+                            && offset <= current.0,
+                        "远端文件已变化或无法校验，请重新下载"
+                    );
+                    continue 'download;
+                }
+                Err(error) => return Err(error),
+            };
+            for mut reply in replies {
+                if !reply.check(DATA)? {
+                    break 'download;
+                }
+                let data = reply.bytes()?;
+                ensure!(
+                    !data.is_empty() && data.len() <= BLOCK,
+                    "SFTP 数据块长度异常"
+                );
+                if let Some(out) = target.as_mut() {
+                    out.write_all(&data).await?
+                } else {
+                    ensure!(result.len() + data.len() <= limit, "文件超出文本预览上限");
+                    result.extend(&data);
+                }
+                offset += data.len() as u64;
+                progress(offset)?;
+                // A short read is not EOF. Reissue from the actual contiguous offset.
+                if data.len() != BLOCK {
+                    continue 'download;
+                }
             }
-            offset += data.len() as u64;
-            progress(offset);
         }
         if let Some(out) = target.as_mut() {
             out.flush().await?;
         }
         self.request(4, &prefix, STATUS).await?;
         drop(target);
+        progress(offset)?;
         if let (Some(temp), Some(dest)) = (temp, local) {
-            temp.persist_noclobber(dest)
-                .context("无法保存，目标文件可能已存在，请选择新名称")?;
+            if replace {
+                ensure!(
+                    std::fs::symlink_metadata(dest)?.is_file(),
+                    "仅允许替换普通文件"
+                );
+                temp.persist(dest).context("无法替换本机文件")?;
+            } else {
+                temp.persist_noclobber(dest)
+                    .context("无法保存，目标文件可能已存在，请选择新名称")?;
+            }
         }
         ensure!(!result.contains(&0), "二进制文件请下载后打开");
         Ok(
@@ -350,7 +457,7 @@ impl Sftp {
         content: &str,
         overwrite: bool,
         expected: Option<&str>,
-        progress: impl Fn(u64),
+        progress: impl Fn(u64) -> Result<()>,
     ) -> Result<Value> {
         let mut source = match local {
             Some(src) => Some(File::open(src).await?),
@@ -368,29 +475,62 @@ impl Sftp {
         } else {
             None
         };
-        let prefix = self.handle(&temp, 2 | 8 | 32).await?;
+        let mut prefix = self.handle(&temp, 2 | 8 | 32).await?;
         let result = async {
             let mut offset = 0u64;
             let mut block = vec![0; BLOCK];
             loop {
-                let bytes = if let Some(file) = source.as_mut() {
-                    let size = file.read(&mut block).await?;
-                    &block[..size]
-                } else {
-                    let rest = &content.as_bytes()[offset as usize..];
-                    &rest[..rest.len().min(BLOCK)]
-                };
-                if bytes.is_empty() {
+                let mut batch = Vec::new();
+                let mut ids = Vec::new();
+                let start = offset;
+                for _ in 0..if source.is_some() { 8 } else { 1 } {
+                    let bytes = if let Some(file) = source.as_mut() {
+                        let size = file.read(&mut block).await?;
+                        &block[..size]
+                    } else {
+                        let rest = &content.as_bytes()[offset as usize..];
+                        &rest[..rest.len().min(BLOCK)]
+                    };
+                    if bytes.is_empty() {
+                        break;
+                    }
+                    let mut buf = prefix.clone();
+                    buf.extend(offset.to_be_bytes());
+                    string(&mut buf, bytes);
+                    ids.push(self.append_request(&mut batch, WRITE, &buf));
+                    offset += bytes.len() as u64;
+                }
+                if ids.is_empty() {
                     break;
                 }
-                let mut buf = prefix.clone();
-                buf.extend(offset.to_be_bytes());
-                string(&mut buf, bytes);
-                self.request(WRITE, &buf, STATUS).await?;
-                offset += bytes.len() as u64;
-                progress(offset);
+                let replies = match self.exchange(&batch, &ids).await {
+                    Ok(replies) => replies,
+                    Err(error) if source.is_some() && self.retry.is_some() => {
+                        progress(start)?;
+                        self.reconnect_once(error).await?;
+                        let (len, mode, _) = self.path(7, &temp, ATTRS).await?.attrs()?;
+                        ensure!(
+                            mode & 0o170000 == FILE && (start..=offset).contains(&len),
+                            "上传暂存文件已变化，请重新传输"
+                        );
+                        prefix = self.handle(&temp, 2).await?;
+                        source
+                            .as_mut()
+                            .context("缺少源文件")?
+                            .seek(std::io::SeekFrom::Start(start))
+                            .await?;
+                        offset = start;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                for mut reply in replies {
+                    reply.check(STATUS)?;
+                }
+                progress(offset)?;
             }
             self.request(4, &prefix, STATUS).await?;
+            progress(offset)?;
             if let Some(mode) = mode {
                 self.change("chmod", &temp, &format!("{:o}", mode & 0o777))
                     .await?;
@@ -398,7 +538,7 @@ impl Sftp {
                 if let Some(expected) = expected {
                     let (_, kind, _) = self.path(7, path, ATTRS).await?.attrs()?;
                     ensure!(kind & 0o170000 == FILE, "远端文件类型已变更");
-                    let current = self.read(path, None, TEXT_LIMIT, |_| {}).await?;
+                    let current = self.read(path, None, TEXT_LIMIT, |_| Ok(())).await?;
                     ensure!(
                         text_revision(current["content"].as_str().context("读取文本失败")?)
                             == expected,
@@ -452,7 +592,7 @@ impl Sftp {
         Ok(json!({"ok":true}))
     }
 
-    async fn check_components(&mut self, path: &str, kind: u32) -> Result<()> {
+    pub(crate) async fn check_components(&mut self, path: &str, kind: u32) -> Result<()> {
         let mut current = String::new();
         for part in path.split('/').skip(1) {
             current.push('/');
@@ -487,7 +627,7 @@ impl Sftp {
             }
             Action::Read { path } => {
                 self.check_components(path, FILE).await?;
-                self.read(path, None, 65536, |_| {}).await
+                self.read(path, None, 65536, |_| Ok(())).await
             }
             Action::Write {
                 path,
@@ -499,7 +639,7 @@ impl Sftp {
                     if *overwrite { FILE } else { DIR },
                 )
                 .await?;
-                self.write(path, None, content, *overwrite, None, |_| {})
+                self.write(path, None, content, *overwrite, None, |_| Ok(()))
                     .await
             }
             Action::Mkdir { path } => {

@@ -36,11 +36,67 @@ fn current_prefs(db: &Store) -> Result<Value> {
         .filter(|p| p.is_object())
         .unwrap_or_else(|| json!({})))
 }
+fn clean_text(value: &Value, max: usize) -> bool {
+    value
+        .as_str()
+        .is_some_and(|s| s.len() <= max && !s.chars().any(char::is_control))
+}
+fn valid_workspace(space: &Value) -> bool {
+    let list = |v: &Value, n: usize| {
+        v.as_array().is_some_and(|a| {
+            a.len() == n
+                && a.iter().all(|x| {
+                    x.as_str().is_some_and(|s| {
+                        s.len() < 40 && s.bytes().all(|b| b"0123456789.-px%".contains(&b))
+                    })
+                })
+        })
+    };
+    clean_text(&space["name"], 192)
+        && space["name"] != ""
+        && list(&space["size"], 2)
+        && list(&space["box"], 4)
+        && space["tabs"].as_array().is_some_and(|tabs| {
+            !tabs.is_empty()
+                && tabs.len() <= 100
+                && tabs.iter().all(|tab| {
+                    (tab["title"].is_null() || clean_text(&tab["title"], 512))
+                        && matches!(tab["direction"].as_str(), Some("row" | "column"))
+                        && tab["panes"].as_array().is_some_and(|panes| {
+                            !panes.is_empty()
+                                && panes.len() <= 4
+                                && panes.iter().all(|p| {
+                                    p["id"]
+                                        .as_str()
+                                        .is_some_and(|id| matches!(id, "" | "@wsl") || valid_id(id))
+                                        && (p["path"].is_null() || clean_text(&p["path"], 8192))
+                                        && (p["docker"].is_null()
+                                            || p["docker"]["names"].as_array().is_some_and(
+                                                |names| {
+                                                    names.len() <= 10
+                                                        && names.iter().all(|s| clean_text(s, 512))
+                                                },
+                                            ))
+                                })
+                        })
+                })
+        })
+}
 fn preferences(input: &Value) -> Result<Value> {
     let mut output = json!({});
     for k in [
+        "language",
+        "scale",
+        "highContrast",
+        "shortcuts",
+        "directories",
+        "docker-stars",
+        "workspaces",
         "font",
         "theme",
+        "followSystem",
+        "lightTheme",
+        "darkTheme",
         "terminalTheme",
         "typeface",
         "lineHeight",
@@ -51,6 +107,7 @@ fn preferences(input: &Value) -> Result<Value> {
         "completion",
         "metrics",
         "autoFiles",
+        "autoReconnect",
         "dockRight",
         "restore",
         "widgets",
@@ -59,6 +116,36 @@ fn preferences(input: &Value) -> Result<Value> {
     ] {
         if let Some(v) = input.get(k) {
             let valid = match k {
+                "scale" => matches!(v.as_u64(), Some(90 | 100 | 110 | 125 | 150)),
+                "shortcuts" => v.as_object().is_some_and(|o| {
+                    let mut unique = HashSet::new();
+                    o.len() == 7
+                        && ["p", "j", "t", "k", "w", "f", "d"].iter().all(|k| {
+                            v[*k].as_str().is_some_and(|x| {
+                                x.len() == 1
+                                    && x.as_bytes()[0].is_ascii_lowercase()
+                                    && !matches!(x, "c" | "v")
+                                    && unique.insert(x)
+                            })
+                        })
+                }),
+                "language" => matches!(v.as_str(), Some("zh-CN" | "en")),
+                "directories" | "docker-stars" => v.as_object().is_some_and(|map| {
+                    map.len() <= 10000
+                        && map.iter().all(|(id, items)| {
+                            valid_id(id)
+                                && items.as_array().is_some_and(|a| {
+                                    a.len() <= 2000 && a.iter().all(|s| clean_text(s, 8192))
+                                })
+                        })
+                }),
+                "workspaces" => v.as_array().is_some_and(|items| {
+                    let mut names = HashSet::new();
+                    items.len() <= 200
+                        && items
+                            .iter()
+                            .all(|s| valid_workspace(s) && names.insert(&s["name"]))
+                }),
                 "font" => v.as_u64().is_some_and(|n| (10..=28).contains(&n)),
                 "lineHeight" => v.as_f64().is_some_and(|n| (1.0..=1.5).contains(&n)),
                 "widgets" | "shell" | "powershell" => v.as_array().is_some_and(|a| {
@@ -72,7 +159,8 @@ fn preferences(input: &Value) -> Result<Value> {
                             })
                         })
                 }),
-                "theme" | "terminalTheme" | "typeface" | "cursor" | "prompt" => v
+                "theme" | "lightTheme" | "darkTheme" | "terminalTheme" | "typeface" | "cursor"
+                | "prompt" => v
                     .as_str()
                     .is_some_and(|s| s.len() <= 120 && !s.chars().any(char::is_control)),
                 _ => v.is_boolean(),
@@ -264,9 +352,11 @@ impl Snapshot {
             remaining = pending;
         }
         let known = db.devices()?;
+        let mut device_ids = HashMap::new();
         let mut added = 0;
         let mut updated = 0;
         for mut d in self.devices.clone() {
+            device_ids.insert(d.id.clone(), d.id.clone());
             d.group = map[&d.group].clone();
             strip(&mut d);
             if let Some(prev) = known.iter().find(|k| k.id == d.id).or_else(|| {
@@ -274,6 +364,7 @@ impl Snapshot {
                     .iter()
                     .find(|k| k.same_connection(&d) && k.name == d.name && k.group == d.group)
             }) {
+                device_ids.insert(d.id.clone(), prev.id.clone());
                 d.id = prev.id.clone();
                 let mut clean = prev.clone();
                 strip(&mut clean);
@@ -312,6 +403,58 @@ impl Snapshot {
         }
         let mut prefs = current_prefs(db)?;
         for (k, v) in preferences(&self.preferences)?.as_object().unwrap() {
+            if matches!(k.as_str(), "directories" | "docker-stars") {
+                if prefs[k].is_null() {
+                    prefs[k] = json!({});
+                }
+                for (source, entries) in v.as_object().unwrap() {
+                    let Some(id) = device_ids.get(source) else {
+                        continue;
+                    };
+                    if prefs[k][id].is_null() {
+                        prefs[k][id] = json!([]);
+                    }
+                    let dest = prefs[k][id].as_array_mut().context("收藏格式异常")?;
+                    for item in entries.as_array().unwrap() {
+                        if !dest.contains(item) {
+                            dest.push(item.clone())
+                        }
+                    }
+                }
+                continue;
+            }
+            if k == "workspaces" {
+                if prefs[k].is_null() {
+                    prefs[k] = json!([]);
+                }
+                let dest = prefs[k].as_array_mut().context("工作空间格式异常")?;
+                for mut space in v.as_array().unwrap().clone() {
+                    for tab in space["tabs"].as_array_mut().unwrap() {
+                        for pane in tab["panes"].as_array_mut().unwrap() {
+                            let id = pane["id"].as_str().unwrap();
+                            if !matches!(id, "" | "@wsl") {
+                                pane["id"] = json!(
+                                    device_ids
+                                        .get(id)
+                                        .map(String::as_str)
+                                        .unwrap_or("missing-device")
+                                );
+                            }
+                        }
+                    }
+                    let name = space["name"].as_str().unwrap();
+                    if let Some(prev) = dest.iter_mut().find(|s| s["name"] == name) {
+                        if *prev != space
+                            && choose(format!("w:{name}"), name, prev.clone(), space.clone())
+                        {
+                            *prev = space
+                        }
+                    } else {
+                        dest.push(space)
+                    }
+                }
+                continue;
+            }
             if let (Some(a), Some(b)) =
                 (prefs.get_mut(k).and_then(Value::as_array_mut), v.as_array())
             {
@@ -387,6 +530,44 @@ fn pending(db: &Store) -> Result<Vec<Reference>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mapped_workspaces() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let a = Store::open(&dir.path().join("a"))?;
+        let b = Store::open(&dir.path().join("b"))?;
+        let dev = Device {
+            name: "host".into(),
+            host: "example.org".into(),
+            ..Default::default()
+        };
+        let src = a.save(dev.clone(), None)?.id;
+        let dest = b.save(dev, None)?.id;
+        let space = json!({"name":"work","size":["",""],"box":["","","",""],"tabs":[{"direction":"row","panes":[{"id":src}]}]});
+        a.put("prefs",&json!({"language":"en","directories":{&src:["/srv"]},"docker-stars":{&src:["web"]},"workspaces":[space]}).to_string())?;
+        b.put(
+            "prefs",
+            &json!({"directories":{&dest:["/local"]}}).to_string(),
+        )?;
+        let mut snap = Snapshot::capture(&a)?;
+        snap.merge(&b, Some((&json!([]), &HashMap::new())))?;
+        let p = current_prefs(&b)?;
+        assert_eq!(p["workspaces"][0]["tabs"][0]["panes"][0]["id"], dest);
+        assert_eq!(p["directories"][&dest], json!(["/local", "/srv"]));
+        assert_eq!(p["docker-stars"][&dest], json!(["web"]));
+        assert_eq!(p["language"], "en");
+        snap.preferences["workspaces"][0]["tabs"][0]["title"] = json!("incoming");
+        let conflicts = snap.preview(&b)?["conflicts"].clone();
+        assert_eq!(conflicts[0]["key"], "w:work");
+        snap.merge(
+            &b,
+            Some((&conflicts, &HashMap::from([("w:work".into(), true)]))),
+        )?;
+        assert_eq!(
+            current_prefs(&b)?["workspaces"][0]["tabs"][0]["title"],
+            "incoming"
+        );
+        Ok(())
+    }
     #[test]
     fn portable_merge() -> Result<()> {
         let dir = tempfile::tempdir()?;
