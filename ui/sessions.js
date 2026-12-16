@@ -481,7 +481,12 @@ export function newTab(dev, direction = '', wsl = false, options = {}) {
       run(async () => paste(await navigator.clipboard.readText()));
       return false;
     }
-    return !(e.shiftKey && ['f', 'w', 't', 'p', 'd'].includes(key));
+    return !(
+      e.shiftKey &&
+      Object.values(
+        app.prefs.shortcuts || { f: 'f', w: 'w', t: 't', p: 'p', d: 'd', j: 'j', k: 'k' },
+      ).includes(key)
+    );
   });
   const finder = $('.find input', el);
   finder.oninput = () => {

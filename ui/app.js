@@ -422,6 +422,9 @@ function preferences() {
         )
           throw Error('请选择不重复的英文字母，C 和 V 保留给剪贴板');
         await saveAppearance({ shortcuts });
+        renderBar();
+        renderStatus();
+        syncWorkspace();
       },
     );
   };

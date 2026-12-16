@@ -158,8 +158,17 @@ export const esc = (value) =>
   );
 export const icon = (name, size = 16) =>
   createElement(icons[name], { width: size, height: size, 'stroke-width': 1.75 }).outerHTML;
+export function shortcutTitle(title) {
+  return title.replace(
+    /Ctrl Shift ([A-Z])\b/g,
+    (_, key) =>
+      (app.platform === 'macos' ? '⌘' : 'Ctrl') +
+      ' Shift ' +
+      (app.prefs.shortcuts?.[key.toLowerCase()] || key).toUpperCase(),
+  );
+}
 export const btn = (action, glyph, title, label = '', extra = '') =>
-  `<button type="button" data-act="${action}" title="${esc(t(title))}" aria-label="${esc(t(title))}" class="${label ? 'btn' : 'icon'} ${extra}">${glyph ? icon(glyph) : ''}${t(label)}</button>`;
+  `<button type="button" data-act="${action}" title="${esc(shortcutTitle(t(title)))}" aria-label="${esc(shortcutTitle(t(title)))}" class="${label ? 'btn' : 'icon'} ${extra}">${glyph ? icon(glyph) : ''}${t(label)}</button>`;
 export const call = (op, data = {}) => invoke('control', { op, data });
 export const app = {
   devices: [],

@@ -15,6 +15,7 @@ import {
   dialog,
   confirmAction,
   updateDock,
+  shortcutTitle,
   closePanel,
 } from './common.js';
 import { active, newTab, openTarget, selectTab, saveLayout } from './sessions.js';
@@ -34,7 +35,8 @@ export function toggleFocus() {
     closePanel();
   }
   active()?.term.focus();
-  if (on) toast('专注模式 · 按 Esc 或 Ctrl Shift J 退出');
+  if (on) toast(shortcutTitle('专注模式 · 按 Esc 或 Ctrl Shift J 退出'));
+  else if ($('#toast').textContent.startsWith('专注模式')) $('#toast').hidden = true;
 }
 export function saveSpace() {
   if (!app.tabs.length) return toast('请先打开会话');
@@ -173,7 +175,14 @@ export function palette(mode = '') {
   const p = app.page === 'term' && active();
   const actions = [];
   const add = (id, label, glyph, fn, detail = '') =>
-    actions.push({ id, label: t(label), glyph, fn, detail, original: label });
+    actions.push({
+      id,
+      label: t(label),
+      glyph,
+      fn,
+      detail: shortcutTitle(detail),
+      original: label,
+    });
   const click = (act) => () => $('[data-act="' + act + '"]')?.click();
   if (app.tabs.length) add('save', '保存工作空间', 'FolderPlus', saveSpace);
   for (const s of spaces()) {

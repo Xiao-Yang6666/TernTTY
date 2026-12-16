@@ -315,7 +315,7 @@ try {
             };
           if (d.op === 'logs')
             return {
-              logs: '2026-12-16T03:04:10.326Z INFO example server listening\n2026-12-16T03:04:12.516Z DEBUG Pool · 8 active connections\n2026-12-16T03:04:12.935Z WARN Request took 851 ms\nERROR <script>text</script>\n2026-12-16T03:04:14.175Z ERR Request timeout · /api/status\n2026-12-16T03:04:16.451Z INFO Request complete · 200 OK\n',
+              logs: '2026-12-16T03:04:10.326Z INFO example server listening\n2026-12-16T03:04:12.516Z DEBUG Pool · 8 active connections\n2026-12-16T03:04:12.935Z WARN Request took 851 ms\nERROR Upstream unavailable <retry>\n2026-12-16T03:04:14.175Z ERR Request timeout · /api/status\n2026-12-16T03:04:16.451Z INFO Request complete · 200 OK\n',
             };
           throw Error('已取消操作');
         }
@@ -443,6 +443,17 @@ try {
   assert.equal(await page.isVisible('[data-act=sec-appearance]'), true);
   assert.equal(await page.isVisible('[data-act=sec-commands]'), false);
   await page.fill('#setting-search', '');
+  await page.click('#shortcuts');
+  await page.fill('#modal input[name=p]', 'q');
+  await page.click('#modal [type=submit]');
+  await page.locator('[data-act=palette][title$="Shift Q"]').waitFor();
+  await page.keyboard.press('Control+Shift+q');
+  await page.locator('#command-query').waitFor();
+  await page.keyboard.press('Escape');
+  await page.click('#shortcuts');
+  await page.fill('#modal input[name=p]', 'p');
+  await page.click('#modal [type=submit]');
+  await page.locator('[data-act=palette][title$="Shift P"]').waitFor();
   await page.click('#diagnostics');
   assert.doesNotMatch(await page.innerText('#modal pre'), /atlas|example|dev@/i);
   await page.keyboard.press('Escape');
@@ -667,8 +678,8 @@ try {
   await click('[data-level=error]');
   assert.equal(await page.locator('#docker-log .log-error').count(), 2);
   await page.fill('#log-search', 'error');
-  assert.equal(await page.innerText('#docker-log'), 'ERROR <script>text</script>');
-  assert.equal(await page.locator('#docker-log script').count(), 0);
+  assert.equal(await page.innerText('#docker-log'), 'ERROR Upstream unavailable <retry>');
+  assert.equal(await page.locator('#docker-log retry').count(), 0);
   await click('#log-analysis');
   await page.locator('#docker-status.partial').waitFor();
   assert.deepEqual(await page.evaluate(() => window.logRequest.query.levels), ['ERROR', 'FATAL']);
