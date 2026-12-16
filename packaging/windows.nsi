@@ -3,11 +3,22 @@ Unicode true
 !include LogicLib.nsh
 Name "TernTTY"
 !ifndef VERSION
-!define VERSION "0.6.3"
+!define VERSION "0.6.4"
 !endif
+!ifdef LAYOUT_TEST
+!define UNKEY "Software\TernTTY\InstallerLayoutTest"
+!else
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\TernTTY"
+!endif
+!define RUNKEY "Software\Microsoft\Windows\CurrentVersion\Run"
 RequestExecutionLevel user
+!ifdef LAYOUT_TEST
+InstallDir "$TEMP\TernTTY-Layout-Test"
+!else
 InstallDir "$LOCALAPPDATA\Programs\TernTTY"
+!endif
+InstallDirRegKey HKCU "${UNKEY}" "InstallLocation"
+Var PreviousDir
 SetCompressor /SOLID lzma
 Icon "..\icons\icon.ico"
 UninstallIcon "..\icons\icon.ico"
@@ -23,6 +34,7 @@ OutFile "..\target\layout-test.exe"
 OutFile "..\release\TernTTY-${VERSION}-Windows-x64-Setup.exe"
 !endif
 !define MUI_ABORTWARNING
+!define MUI_WELCOMEPAGE_TEXT "安装程序会沿用上次的安装目录。点击安装后，正在运行的安装版会自动退出，并断开其中的 SSH 会话。请先保存未完成的工作。"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\TernTTY.exe"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -32,17 +44,116 @@ OutFile "..\release\TernTTY-${VERSION}-Windows-x64-Setup.exe"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "English"
+
+; $4 is the verified, exited app handle and $2 is its PID. Only reap direct
+; ssh.exe children born during that process's lifetime (PIDs may be reused).
+Function CloseRemainingSsh
+ System::Call 'kernel32::GetProcessTimes(p r4, *l .R0, *l .R1, *l, *l) i.r8'
+ StrCmp $8 0 finish
+ System::Call 'kernel32::CreateToolhelp32Snapshot(i 2, i 0) p.R2'
+ StrCmp $R2 -1 finish
+ System::Call 'kernel32::Process32FirstW(p R2, p r1) i.r8'
+ Goto inspectChild
+ nextChild:
+ System::Call 'kernel32::Process32NextW(p R2, p r1) i.r8'
+ inspectChild:
+ StrCmp $8 0 cleanup
+ System::Call '*$1(i, i, i .R3, i, i, i, i .R4, i, i, &w260 .R5)'
+ StrCmp $R4 $2 0 nextChild
+ StrCmp $R5 "ssh.exe" 0 nextChild
+ System::Call 'kernel32::OpenProcess(i 0x101001, i 0, i R3) p.R6'
+ StrCmp $R6 0 nextChild
+ System::Call 'kernel32::GetProcessTimes(p R6, *l .R7, *l, *l, *l) i.r8'
+ StrCmp $8 0 releaseChild
+ System::Int64Op $R7 < $R0
+ Pop $8
+ StrCmp $8 0 0 releaseChild
+ System::Int64Op $R7 > $R1
+ Pop $8
+ StrCmp $8 0 0 releaseChild
+ System::Call 'kernel32::WaitForSingleObject(p R6, i 250) i.r8'
+ StrCmp $8 258 0 releaseChild
+ System::Call 'kernel32::TerminateProcess(p R6, i 0)'
+ releaseChild:
+ System::Call 'kernel32::CloseHandle(p R6)'
+ Goto nextChild
+ cleanup:
+ System::Call 'kernel32::CloseHandle(p R2)'
+ finish:
+FunctionEnd
+
+; Only stop copies from this user's install locations and Windows session.
+; Use the same handle for image verification, termination and waiting.
+Function StopInstalledCopies
+ System::Call 'kernel32::GetCurrentProcessId() i.r8'
+ System::Call 'kernel32::ProcessIdToSessionId(i r8, *i .r9) i.r8'
+ StrCmp $8 0 failed
+ System::Call 'kernel32::CreateToolhelp32Snapshot(i 2, i 0) p.r0'
+ StrCmp $0 -1 failed
+ ; Unicode NSIS uses the Win32 PROCESSENTRY32W layout, including on x64.
+ System::Alloc 556
+ Pop $1
+ System::Call '*$1(i 556)'
+ System::Call 'kernel32::Process32FirstW(p r0, p r1) i.r8'
+ Goto inspect
+ next:
+ System::Call 'kernel32::Process32NextW(p r0, p r1) i.r8'
+ inspect:
+ StrCmp $8 0 done
+ System::Call '*$1(i, i, i .r2, i, i, i, i, i, i, &w260 .r3)'
+ StrCmp $3 "TernTTY.exe" 0 next
+ System::Call 'kernel32::ProcessIdToSessionId(i r2, *i .r7) i.r8'
+ StrCmp $8 0 next
+ StrCmp $7 $9 0 next
+ System::Call 'kernel32::OpenProcess(i 0x101001, i 0, i r2) p.r4'
+ StrCmp $4 0 next
+ System::Call 'kernel32::QueryFullProcessImageNameW(p r4, i 0, w .r5, *i ${NSIS_MAX_STRLEN}) i.r8'
+ StrCmp $8 0 close
+ StrCmp $5 "$INSTDIR\TernTTY.exe" stop
+ StrCmp $PreviousDir "" close
+ StrCmp $5 "$PreviousDir\TernTTY.exe" 0 close
+ IfFileExists "$PreviousDir\portable-data\*.*" close
+ stop:
+ DetailPrint "正在关闭 $5"
+ System::Call 'kernel32::TerminateProcess(p r4, i 0)'
+ System::Call 'kernel32::WaitForSingleObject(p r4, i 10000) i.r8'
+ StrCmp $8 0 stopped
+ System::Call 'kernel32::CloseHandle(p r4)'
+ System::Free $1
+ System::Call 'kernel32::CloseHandle(p r0)'
+ Goto failed
+ stopped:
+ Call CloseRemainingSsh
+ close:
+ System::Call 'kernel32::CloseHandle(p r4)'
+ Goto next
+ done:
+ System::Free $1
+ System::Call 'kernel32::CloseHandle(p r0)'
+ Return
+ failed:
+ MessageBox MB_OK|MB_ICONSTOP "无法关闭正在运行的 TernTTY，安装未继续。" /SD IDOK
+ SetErrorLevel 2
+ Abort
+FunctionEnd
 !macro checkRunning
 !ifndef LAYOUT_TEST
  System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "Local\app.ssh-as.desktop") p.r0'
  ${If} $0 != 0
   System::Call 'kernel32::CloseHandle(p r0)'
-  MessageBox MB_OK|MB_ICONEXCLAMATION "请先保存工作并从托盘退出 TernTTY，再继续操作。" /SD IDOK
+  MessageBox MB_OK|MB_ICONEXCLAMATION "其他目录或权限下的 TernTTY 仍在运行，请先退出该实例。" /SD IDOK
+  SetErrorLevel 2
   Abort
  ${EndIf}
 !endif
 !macroend
 Section
+ IfFileExists "$INSTDIR\portable-data\*.*" 0 +4
+ MessageBox MB_OK|MB_ICONSTOP "此目录包含绿色版，请另选安装目录。" /SD IDOK
+ SetErrorLevel 2
+ Abort
+ ReadRegStr $PreviousDir HKCU "${UNKEY}" "InstallLocation"
+ Call StopInstalledCopies
  !insertmacro checkRunning
  SetOutPath "$INSTDIR"
  File /oname=TernTTY.exe "..\target\release\terntty.exe"
@@ -57,6 +168,11 @@ Section
  SetOutPath "$INSTDIR"
  WriteUninstaller "$INSTDIR\Uninstall.exe"
  !ifndef LAYOUT_TEST
+ ReadRegStr $0 HKCU "${RUNKEY}" "TernTTY"
+ ${If} $PreviousDir != ""
+ ${AndIf} $0 == '"$PreviousDir\TernTTY.exe" --background'
+  WriteRegStr HKCU "${RUNKEY}" "TernTTY" '"$INSTDIR\TernTTY.exe" --background'
+ ${EndIf}
  CreateShortcut "$SMPROGRAMS\TernTTY.lnk" "$INSTDIR\TernTTY.exe"
  CreateShortcut "$DESKTOP\TernTTY.lnk" "$INSTDIR\TernTTY.exe"
  WriteRegStr HKCU "${UNKEY}" "DisplayName" "TernTTY"
@@ -69,14 +185,17 @@ Section
  !endif
 SectionEnd
 Section "Uninstall"
- !insertmacro checkRunning
  !ifndef LAYOUT_TEST
+ ReadRegStr $PreviousDir HKCU "${UNKEY}" "InstallLocation"
+ ${If} $PreviousDir == $INSTDIR
+ !insertmacro checkRunning
  Delete "$DESKTOP\TernTTY.lnk"
  Delete "$SMPROGRAMS\TernTTY.lnk"
  DeleteRegKey HKCU "${UNKEY}"
  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "TernTTY"
  ${If} $0 == '"$INSTDIR\TernTTY.exe" --background'
  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "TernTTY"
+ ${EndIf}
  ${EndIf}
  !endif
  Delete "$INSTDIR\TernTTY.exe"

@@ -44,7 +44,7 @@ import {
 import { securityContent, securityPage, securityAction, queuePanel, poll } from './security.js';
 import { tree, bindTree, addDevice, deviceAction } from './devices.js';
 import { minimizeDocument } from './document.js';
-import { openFiles, fileAction } from './files.js';
+import { fileAction } from './files.js';
 import { syncWorkspace, dismissPanel, workspaceAction } from './workspace.js';
 const nameOf = (p) => p?.dev?.name || (p?.wsl ? 'WSL' : windows() ? 'PowerShell' : '本地终端');
 export function refreshHome() {
@@ -449,8 +449,6 @@ async function act(target) {
       if (dev) openTarget(dev);
       break;
     case 'files':
-      if (dev) return openFiles(dev);
-      return workspaceAction(action, target);
     case 'docker':
     case 'float-dock':
     case 'max-dock':

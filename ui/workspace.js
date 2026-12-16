@@ -96,7 +96,7 @@ function dockerFor(p) {
     (t) => t.enabled && t.capability === 'docker.containers' && t.scopes.includes(p.dev.id),
   );
 }
-export function showDocker(tool, p, float = false) {
+export function showDocker(tool, p) {
   if (
     !p?.ready ||
     !p.id ||
@@ -109,7 +109,7 @@ export function showDocker(tool, p, float = false) {
     p.tab.active = p;
     selectTab(p.tab);
   }
-  if (!float && app.drawer === 'docker' && app.dockerTool === tool.id) return dismissPanel();
+  if (app.drawer === 'docker' && app.dockerTool === tool.id) return dismissPanel();
   p.panel = 'docker';
   app.drawer = 'docker';
   app.dockerTool = tool.id;
@@ -139,13 +139,6 @@ export function showDocker(tool, p, float = false) {
   }
   $('#drawer').append(p.docker.root);
   p.docker.onAttach();
-  if (float) {
-    $('#desk').classList.remove('maximized');
-    $('#desk').classList.add('floating');
-    updateDock();
-    const rect = $('#dock-stack').getBoundingClientRect();
-    clampFloat(rect.left, rect.top);
-  }
   p.term.focus();
 }
 export function forgetDocker() {
@@ -169,14 +162,17 @@ export function forgetDocker() {
 function clampFloat(left, top) {
   const box = $('#dock-stack');
   box.style.left = Math.max(0, Math.min(left, innerWidth - box.offsetWidth)) + 'px';
-  box.style.top = Math.max(0, Math.min(top, innerHeight - box.offsetHeight)) + 'px';
+  box.style.top =
+    Math.max(0, Math.min(top, $('#dock').getBoundingClientRect().top - box.offsetHeight)) + 'px';
 }
-window.addEventListener('resize', () => {
+function keepPanelVisible() {
   if ($('#desk.floating:not(.maximized)')) {
     const box = $('#dock-stack').getBoundingClientRect();
     clampFloat(box.left, box.top);
   }
-});
+}
+window.addEventListener('resize', keepPanelVisible);
+new ResizeObserver(keepPanelVisible).observe($('#dock-stack'));
 function initDock(dock) {
   const desk = $('#desk');
   dock.onmousedown = (e) => {
@@ -192,7 +188,7 @@ function initDock(dock) {
       return;
     const box = $('#dock-stack').getBoundingClientRect();
     const floating = desk.classList.contains('floating');
-    if (!floating && e.target.id !== 'dock-grip') return;
+    if (!['dock-grip', 'float-grip', 'side-grip'].includes(e.target.id)) return;
     const right = desk.classList.contains('right');
     dock.setPointerCapture(e.pointerId);
     dock.onpointermove = (event) => {
@@ -244,6 +240,8 @@ export function syncWorkspace() {
   if (remote) {
     $('#dock [data-act=add-tunnel]').disabled = !valid;
     initDock(dock);
+    initDock($('#side-grip'));
+    initDock($('#float-grip'));
   }
   const el = $('#instruments');
   el.hidden = !p;
@@ -263,10 +261,9 @@ export function syncWorkspace() {
     return;
   }
   el.innerHTML = `<span class="where"><i class="dot ${p.ready ? 'live' : ''}"></i>${esc(p.ready ? address(remote) : p.state === 'offline' ? '已断开' : '正在连接 · ' + remote.name)}</span>
-    <div id="readings"></div><div class="line push session-tools">${tools}<span class="dock-shortcuts">${controls}${move}</span></div>`;
+    <div id="readings"></div><div class="line push session-tools">${tools}</div>`;
   drawReadings(p);
   updateDock();
-  $('[data-act=add-tunnel]', el).disabled = !valid;
   if (
     !valid &&
     p.state === 'offline' &&

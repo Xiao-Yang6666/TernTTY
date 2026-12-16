@@ -194,22 +194,37 @@ export async function securityAction(action, id) {
   }
 }
 export function queuePanel() {
-  app.drawer = 'queue';
-  panel(
-    '待审批 · ' + app.queue.length,
-    `<div class="queue">${
-      app.queue
-        .map(
-          (item) => `<section class="approval" data-id="${item.id}">
+  const title = '待审批 · ' + app.queue.length;
+  const body = `<div class="queue">${
+    app.queue
+      .map(
+        (item) => `<section class="approval" data-id="${item.id}">
       <div class="line">${icon('Bot')}<strong>MCP</strong><small class="push" data-expiry="${item.expires}"></small></div>
       <h3>${esc(item.device)}</h3><small>${esc(item.host)} · ${access[item.access]} · ${modes[item.mode]}</small>
       <pre>${esc(item.summary)}</pre>${item.action.kind === 'write' ? `<pre>${esc(item.action.content)}</pre>` : ''}
       <p>${esc(item.reason)}</p><div class="line">${btn('reject', 'X', '拒绝', '拒绝')}${btn('approve', 'Check', '批准一次', '批准一次', 'primary')}</div>
     </section>`,
-        )
-        .join('') || `<div class="empty">${icon('Inbox', 32)}<p>没有待审批的请求</p></div>`
-    }</div>`,
-  );
+      )
+      .join('') || `<div class="empty">${icon('Inbox', 32)}<p>没有待审批的请求</p></div>`
+  }</div>`;
+  if (app.page === 'home') {
+    modal.className = 'home-queue';
+    modal.innerHTML =
+      '<div class="heading"><h2>' + title + '</h2>' + btn('cancel', 'X', '关闭') + '</div>' + body;
+    if (!modal.open) {
+      modal.addEventListener(
+        'close',
+        () => {
+          if (modal.classList.contains('home-queue')) modal.replaceChildren();
+        },
+        { once: true },
+      );
+      modal.showModal();
+    }
+  } else {
+    app.drawer = 'queue';
+    panel(title, body);
+  }
   countdown();
 }
 function countdown() {
@@ -229,7 +244,7 @@ export async function poll() {
       app.queue = queue;
       renderBar();
       renderStatus();
-      if (app.drawer === 'queue') queuePanel();
+      if (app.drawer === 'queue' || modal.matches('.home-queue[open]')) queuePanel();
       if (added) {
         toast('有新的智能体操作等待审批');
         await getCurrentWindow().requestUserAttention(UserAttentionType.Critical);

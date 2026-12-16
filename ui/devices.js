@@ -274,7 +274,6 @@ export function tree() {
       <small class="last">${live ? '返回会话' : at ? when(at) : ''}</small>
       <div class="row-actions">
         ${btn('duplicate', 'CirclePlus', '另开 SSH 标签')}
-        ${btn('files', 'FolderOpen', '打开文件')}
         ${btn('policy', 'ShieldCheck', '智能体权限')}
         ${btn('move', 'FolderInput', '移动到设备组')}
         ${btn('edit', 'Pencil', '编辑设备')}

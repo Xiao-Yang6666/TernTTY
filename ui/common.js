@@ -222,19 +222,13 @@ export function updateDock() {
     desk = $('#desk');
   const open = ['files', 'tunnels', 'docker'].includes(app.drawer);
   const remote = app.page === 'term' && app.current?.active?.dev;
-  const bar = remote && (open || (!app.drawer && !app.prefs.dockRight));
   if (!open) desk.classList.remove('floating', 'maximized');
-  dock.hidden = !bar;
-  desk.classList.toggle(
-    'dock-bottom',
-    !!bar &&
-      (!app.prefs.dockRight ||
-        desk.classList.contains('floating') ||
-        desk.classList.contains('maximized')),
-  );
-  desk.classList.toggle('right', !!bar && !desk.classList.contains('dock-bottom'));
-  desk.classList.toggle('docked', !!bar && open);
-  for (const b of $$('#dock [data-act],#instruments [data-act]')) {
+  dock.hidden = !remote;
+  const right = open && app.prefs.dockRight && !desk.matches('.floating, .maximized');
+  desk.classList.toggle('dock-bottom', open && !right);
+  desk.classList.toggle('right', !!right);
+  desk.classList.toggle('docked', open);
+  for (const b of $$('#dock [data-act]')) {
     if (['files', 'tunnels', 'docker'].includes(b.dataset.act))
       b.setAttribute('aria-pressed', String(app.drawer === b.dataset.act));
   }
@@ -250,14 +244,6 @@ export function updateDock() {
     b.title = pressed ? on : off;
     b.setAttribute('aria-label', b.title);
     if (act === 'max-dock') b.innerHTML = icon(pressed ? 'Minimize2' : 'Maximize2');
-  }
-  const rail = $('#plugin-rail');
-  for (const b of $$('[data-tool]', rail)) {
-    if (app.tools?.some((t) => t.id === b.dataset.tool && t.capability === 'docker.containers'))
-      b.setAttribute(
-        'aria-pressed',
-        String(app.drawer === 'docker' && app.dockerTool === b.dataset.tool),
-      );
   }
 }
 export function panel(title, body) {

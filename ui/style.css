@@ -1882,22 +1882,37 @@ input[type='checkbox'] {
 #desk.docked #drawer > .heading {
   display: none;
 }
-#dock [data-dock-open],
-.dock-shortcuts {
+#dock [data-dock-open] {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-}
-#app:has(#dock:not([hidden])) .dock-shortcuts {
-  display: none;
 }
 #desk.right #drawer {
   width: 100%;
 }
 #desk.right #dock-stack {
+  position: relative;
+  inset: auto !important;
   width: var(--dock-width, clamp(406px, 35vw, 590px)) !important;
-  max-width: 70%;
+  max-width: min(70%, calc(100% - 370px));
   border-left: 1px solid var(--stroke);
+}
+#side-grip,
+#float-grip {
+  display: none;
+  touch-action: none;
+}
+#desk.right #side-grip {
+  display: block;
+  position: absolute;
+  inset: 0 auto 0 -3px;
+  width: 6px;
+  z-index: 3;
+  cursor: ew-resize;
+}
+#side-grip:hover,
+#side-grip:active {
+  background: var(--accent);
 }
 #desk.right #dock-device {
   font-size: 0;
@@ -1905,20 +1920,10 @@ input[type='checkbox'] {
 #desk.right #dock {
   padding: 0 4px;
 }
-#desk.right #dock .btn,
-#desk.right #dock .icon {
+#desk.right #dock .btn {
   padding: 0 5px;
 }
-#desk.right #dock-grip {
-  display: block;
-  cursor: ew-resize;
-  top: 0;
-  bottom: auto;
-  height: 100vh;
-  left: -3px;
-  width: 6px;
-}
-#desk.floating #dock-stack {
+#desk.floating:not(.maximized) #dock-stack {
   position: fixed;
   left: 15vw;
   top: 32vh;
@@ -1927,7 +1932,7 @@ input[type='checkbox'] {
   min-width: min(600px, 98vw);
   min-height: 230px;
   max-width: 98vw;
-  max-height: 88vh;
+  max-height: calc(100vh - 136px);
   resize: both;
   overflow: hidden;
   z-index: 15;
@@ -1936,25 +1941,45 @@ input[type='checkbox'] {
   box-shadow: 0 12px 42px #0005;
   background: var(--panel);
 }
-#desk.floating #dock {
+#desk.floating:not(.maximized) #float-grip {
+  display: grid;
+  place-items: center;
+  flex: 0 0 20px;
   cursor: move;
-  touch-action: none;
+  border-bottom: 1px solid var(--faint);
+}
+#float-grip::after {
+  content: '';
+  width: 42px;
+  height: 3px;
+  border-radius: 4px;
+  background: var(--muted);
 }
 #desk.floating #dock-grip,
 #desk.maximized #dock-grip {
   display: none;
 }
-#desk.maximized #dock-stack {
+#desk.maximized {
   position: fixed;
-  inset: 0 !important;
-  width: 100vw !important;
-  height: 100vh !important;
+  inset: 0;
+  z-index: 16;
+  background: var(--panel);
+}
+#desk.maximized #stage {
+  flex: none;
+}
+#desk.maximized #sessions {
+  display: none;
+}
+#desk.maximized #dock-stack {
+  position: static;
+  flex: 1;
+  width: 100% !important;
+  height: auto !important;
   max-width: 100%;
   max-height: 100%;
   border-radius: 0;
   resize: none;
-  z-index: 16;
-  background: var(--panel);
 }
 #desk:is(.floating, .maximized) #drawer {
   flex: 1;

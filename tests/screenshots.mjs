@@ -109,7 +109,7 @@ try {
               recent,
               enabled: true,
               folders: [],
-              version: '0.6.3',
+              version: '0.6.4',
               prefs: { font: 16, typeface: 'Consolas' },
               tools: [
                 docker,
@@ -283,6 +283,14 @@ try {
   });
   await page.goto(new URL('../dist/index.html', import.meta.url).href);
   await page.locator('[data-act=connect]').first().waitFor();
+  assert.equal(await page.isVisible('#plugin-rail'), false);
+  assert.equal(await page.locator('[data-act=files],[data-tool]').count(), 0);
+  assert.equal(await page.isVisible('#dock'), false);
+  await page.click('[data-act=approvals]');
+  await page.locator('#modal[open] [data-act=approve]').waitFor();
+  assert.equal(await page.isVisible('#drawer'), false);
+  await page.keyboard.press('Escape');
+  await page.locator('#modal[open]').waitFor({ state: 'detached' });
   await snap('home');
   await page.locator('[data-act=connect]').first().click();
   const click = (sel) => page.locator(sel).first().click();
@@ -315,7 +323,10 @@ try {
     await page.evaluate(() => document.activeElement.classList.contains('xterm-helper-textarea')),
     true,
   );
-  await click('[data-tool="tern.docker"]');
+  assert.equal(await page.locator('#plugin-rail [data-tool="tern.docker"]').count(), 0);
+  assert.equal(Math.round((await page.locator('#plugin-rail').boundingBox()).width), 34);
+  assert.equal(await page.locator('[data-act=docker]').count(), 1);
+  await click('#dock [data-act=docker]');
   await page.locator('[data-container]').first().click();
   await page.locator('#docker-log').getByText('listening', { exact: false }).waitFor();
   assert.equal(page.context().pages().length, 1);
@@ -335,7 +346,8 @@ try {
   assert.ok((await page.locator('#drawer').evaluate((el) => el.offsetHeight)) > height + 35);
   await click('#dock [data-act=float-dock]');
   const box = await page.locator('#dock-stack').boundingBox();
-  await page.mouse.move(box.x + 360, box.y + 18);
+  assert.equal(await page.isVisible('#dock [data-act=docker]'), true);
+  await page.mouse.move(box.x + 360, box.y + 10);
   await page.mouse.down();
   await page.mouse.move(box.x + 310, box.y - 35);
   await page.mouse.up();
@@ -353,6 +365,32 @@ try {
   await click('#dock [data-act=move-dock]');
   await page.locator('#desk.right').waitFor({ state: 'attached' });
   await snap('docker-right');
+  const rightBox = await page.locator('#dock-stack').boundingBox();
+  const deskBox = await page.locator('#desk').boundingBox();
+  assert.ok(Math.abs(rightBox.y - deskBox.y) < 1);
+  assert.ok(Math.abs(rightBox.x + rightBox.width - deskBox.x - deskBox.width) < 1);
+  const handle = await page.locator('#side-grip').boundingBox();
+  await page.mouse.move(handle.x + 3, handle.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(handle.x - 44, handle.y + 80);
+  await page.mouse.up();
+  assert.ok((await page.locator('#dock-stack').boundingBox()).width > rightBox.width + 35);
+  assert.equal(
+    await page
+      .locator('#dock')
+      .evaluate(
+        (d) =>
+          Math.abs(
+            d.getBoundingClientRect().bottom -
+              document.querySelector('#status').getBoundingClientRect().top,
+          ) < 2,
+      ),
+    true,
+  );
+  await click('#dock [data-act=dock-close]');
+  assert.equal(await page.isVisible('#dock [data-act=docker]'), true);
+  await click('#dock [data-act=docker]');
+  assert.equal(await page.isVisible('#desk.right #docker-log'), true);
   await click('#dock [data-act=move-dock]');
   await click('#dock [data-act=tunnels]');
   await page.locator('.tunnel-list').waitFor();
@@ -406,11 +444,14 @@ try {
   await click('#modal [type=submit]');
   await page.locator('#document-window').waitFor({ state: 'detached' });
   await click('[data-act=home]');
+  assert.equal(await page.isVisible('#plugin-rail'), false);
+  assert.equal(await page.isVisible('#dock'), false);
   await click('[data-act=tab]');
   assert.equal(await page.isVisible('#drawer'), false);
   assert.equal(await page.evaluate(() => window.filesCalled), 3);
   await page.locator('[data-act=approvals]').click();
   await page.locator('[data-act=approve]').waitFor();
+  assert.equal(await page.isVisible('#dock [data-act=files]'), true);
   await snap('approval');
   await click('[data-act=close-panel]');
   await page.keyboard.press('Control+Shift+t');

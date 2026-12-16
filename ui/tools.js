@@ -88,12 +88,11 @@ export function toolGlyph(t) {
     }[t.capability] || 'PlugZap'
   );
 }
-function dockDocker(tool, h, float = false) {
+function dockDocker(tool, h) {
   if (!h || !valid(tool, h)) throw Error('请先连接已授权的设备');
   return showDocker(
     tool,
     panes().find((p) => p.id === h.id),
-    float,
   );
 }
 function popOut(tool, h) {
@@ -105,7 +104,8 @@ export function renderRail() {
   rail.onmousedown = (event) => {
     if (event.button === 0 && app.page === 'term') event.preventDefault();
   };
-  const tools = enabled();
+  const tools =
+    app.page === 'home' ? [] : enabled().filter((t) => t.capability !== 'docker.containers');
   rail.hidden = !tools.length;
   if (!tools.length) {
     delete rail.dataset.state;
@@ -117,12 +117,12 @@ export function renderRail() {
       const count = history.filter((a) => a.plugin === t.id && !a.read).length;
       const title =
         t.name + (standalone(t) ? ' · 独立窗口' : '') + (count ? ' · ' + count + ' 条未读' : '');
-      return `<button data-tool="${esc(t.id)}" aria-label="${esc(title)}" title="${esc(title)}" aria-pressed="${panelId === t.id || (app.drawer === 'docker' && app.dockerTool === t.id)}">${icon(toolGlyph(t), 21)}${count ? `<b>${count}</b>` : ''}</button>`;
+      return `<button data-tool="${esc(t.id)}" aria-label="${esc(title)}" title="${esc(title)}" aria-pressed="${panelId === t.id}">${icon(toolGlyph(t), 17)}${count ? `<b>${count}</b>` : ''}</button>`;
     })
     .join('');
   if (rail.dataset.state === html) return;
   rail.dataset.state = html;
-  rail.innerHTML = `<div>${html}</div><button data-act="plugins" title="管理插件" aria-label="管理插件">${icon('Puzzle', 20)}</button>`;
+  rail.innerHTML = `<div>${html}</div><button data-act="plugins" title="管理插件" aria-label="管理插件">${icon('Puzzle', 17)}</button>`;
   for (const b of rail.querySelectorAll('[data-tool]')) {
     const id = b.dataset.tool;
     b.onclick = () => run(() => (panelId === id ? closePanel() : toolsPanel(id)));
@@ -132,15 +132,8 @@ export function renderRail() {
       if (!tool) return;
       const h = preferredTarget(tool);
       actionMenu(b, [
-        tool.capability === 'docker.containers'
-          ? ['detach', '在悬浮面板打开', 'PanelsTopLeft', () => dockDocker(tool, h, true), !h]
-          : ['detach', '在独立窗口打开', 'ExternalLink', () => popOut(tool, h), !h],
-        [
-          'panel',
-          tool.capability === 'docker.containers' ? '选择设备' : '在侧面板打开',
-          'PanelRightOpen',
-          () => toolsPanel(id, true),
-        ],
+        ['detach', '在独立窗口打开', 'ExternalLink', () => popOut(tool, h), !h],
+        ['panel', '在侧面板打开', 'PanelRightOpen', () => toolsPanel(id, true)],
         ['manage', '管理插件', 'Settings2', () => $('[data-act=plugins]', rail).click()],
       ]);
     };
@@ -286,6 +279,7 @@ async function execute(t, h, path = null) {
   }
 }
 export function toolsPanel(preferred, forcePanel = false) {
+  if (app.page === 'home') return;
   const tool = enabled().find((t) => t.id === preferred);
   if (!tool) return;
   const target = preferredTarget(tool);

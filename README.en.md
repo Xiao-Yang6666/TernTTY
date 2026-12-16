@@ -38,7 +38,7 @@ Devices are hidden from agents by default. Access levels control queries, file w
 
 ## Backups and plugins
 
-Open files, tunnels and Docker in the bottom panel. Drag to resize, dock on the right, float or maximize it. Edit remote YAML and other UTF-8 text files, preview Markdown, and combine log levels with text search. The plugin center opens over the current workspace.
+The SSH toolbar keeps files, tunnels and Docker within reach even when the panel is collapsed. Drag to resize, dock on the right, float or maximize it. Edit remote YAML and other UTF-8 text files, preview Markdown, and combine log levels with text search. The plugin center opens over the current workspace.
 
 Docker 1.1.0 can expose read-only container lists and logs over MCP. Enable access per device in the plugin permissions. These tools are off by default and follow the device approval policy. See the [plugin SDK](plugins/README.md) for the manifest and parameters.
 
