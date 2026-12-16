@@ -1,4 +1,5 @@
 use crate::{
+    plugins::mcp_tools,
     policy::{self, Action, Decision},
     sftp::Sftp,
     ssh,
@@ -132,7 +133,7 @@ impl Drop for Ticket {
     }
 }
 
-fn tools() -> Value {
+fn tools(db: &Store) -> Result<Value> {
     let mut list = vec![];
     for (name, desc, fields) in [
         (
@@ -171,7 +172,8 @@ fn tools() -> Value {
         }
         list.push(json!({"name":name,"description":desc,"inputSchema":{"type":"object","properties":properties,"required":fields,"additionalProperties":false}}));
     }
-    json!({"tools":list})
+    list.extend(mcp_tools::schemas(db)?);
+    Ok(json!({"tools":list}))
 }
 async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
     let name = params["name"].as_str().context("缺少工具名称")?;
@@ -191,21 +193,36 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
         .remove("device")
         .and_then(|v| v.as_str().map(str::to_owned))
         .context("缺少设备 ID")?;
-    let kind = match name {
-        "exec_command" => "exec",
-        "list_dir" => "list",
-        "read_file" => "read",
-        "write_file" => "write",
-        "make_dir" => "mkdir",
-        _ => bail!("未知工具"),
-    };
-    args.insert("kind".into(), json!(kind));
-    let action: Action = serde_json::from_value(Value::Object(args))?;
-    let summary = action.summary();
-    let (dev, secret, waiting) = {
+    let (dev, secret, waiting, grant, action, summary) = {
         let mut app = hub.lock().unwrap();
         ensure!(app.enabled && epoch == app.epoch, "授权已变更");
         let (dev, secret) = app.db.device(&id).context("设备不可用")?;
+        let (grant, action) = if name.starts_with("plugin_") {
+            match mcp_tools::resolve(&app.db, &dev, name, Value::Object(args)) {
+                Ok((grant, action)) => (Some(grant), action),
+                Err(e) => {
+                    app.db
+                        .log(&dev.name, "插件 MCP 请求", "已拦截 · 无授权或参数无效")?;
+                    return Err(e);
+                }
+            }
+        } else {
+            let kind = match name {
+                "exec_command" => "exec",
+                "list_dir" => "list",
+                "read_file" => "read",
+                "write_file" => "write",
+                "make_dir" => "mkdir",
+                _ => bail!("未知工具"),
+            };
+            args.insert("kind".into(), json!(kind));
+            (None, serde_json::from_value(Value::Object(args))?)
+        };
+        let summary = if grant.is_some() {
+            format!("{name} · {}", action.summary())
+        } else {
+            action.summary()
+        };
         let wait = match policy::decide(&dev, &action) {
             Decision::Deny(reason) => {
                 app.db
@@ -223,7 +240,7 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
                 let key = uid();
                 app.next_ticket += 1;
                 let info = json!({"id":key,"order":app.next_ticket,"device":dev.name,"host":dev.host,"summary":summary,"reason":reason,
-                    "expires":now()+TTL,"action":action,"access":dev.access,"mode":dev.mode});
+                    "plugin":grant.as_ref().map(|g|&g.plugin),"expires":now()+TTL,"action":action,"access":dev.access,"mode":dev.mode});
                 app.db.log(&dev.name, &summary, "待确认")?;
                 app.pending.insert(key.clone(), Pending { info, sender });
                 Some((
@@ -235,7 +252,7 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
                 ))
             }
         };
-        (dev, secret, wait)
+        (dev, secret, wait, grant, action, summary)
     };
     if let Some((_ticket, rx)) = waiting {
         let outcome = match tokio::time::timeout(Duration::from_secs(TTL), rx).await {
@@ -253,6 +270,9 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
             app.enabled && epoch == app.epoch && app.db.device(&id)?.0 == dev,
             "授权或设备已变更"
         );
+        if let Some(grant) = &grant {
+            grant.check(&app.db, &dev)?;
+        }
     }
     let run = async {
         match &action {
@@ -275,7 +295,15 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
             .unwrap_or("已完成".into()),
         Err(_) => "执行失败".into(),
     };
-    hub.lock().unwrap().db.log(&dev.name, &summary, &status)?;
+    let app = hub.lock().unwrap();
+    if let Some(grant) = &grant
+        && (!app.enabled || app.epoch != epoch || grant.check(&app.db, &dev).is_err())
+    {
+        app.db
+            .log(&dev.name, &summary, "插件授权已撤销，结果已丢弃")?;
+        bail!("授权已变更");
+    }
+    app.db.log(&dev.name, &summary, &status)?;
     result
 }
 
@@ -296,7 +324,16 @@ async fn dispatch(hub: &Hub, msg: Value, epoch: u64) -> Option<Value> {
             json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"terntty","version":env!("CARGO_PKG_VERSION")}})
         }
         "ping" => json!({}),
-        "tools/list" => tools(),
+        "tools/list" => {
+            let app = hub.lock().unwrap();
+            if !app.enabled || app.epoch != epoch {
+                return Some(error(-32600, "授权已变更"));
+            }
+            match tools(&app.db) {
+                Ok(v) => v,
+                Err(_) => return Some(error(-32603, "读取工具失败")),
+            }
+        }
         "tools/call" => match call(hub, &msg["params"], epoch).await {
             Ok(value) => {
                 json!({"content":[{"type":"text","text":value.to_string()}],"isError":value["exitCode"].as_i64().is_some_and(|code|code!=0)})
@@ -394,6 +431,78 @@ pub fn bridge() -> Result<()> {
 mod tests {
     use super::*;
     use crate::store::{Device, Mode};
+    #[tokio::test]
+    async fn plugin_discovery_approval_and_revocation() -> Result<()> {
+        let db = Store::open(std::path::Path::new(":memory:"))?;
+        let device = |host: &str, access| {
+            db.save(
+                Device {
+                    name: host.into(),
+                    host: host.into(),
+                    access,
+                    mode: Mode::Ask,
+                    ..Default::default()
+                },
+                None,
+            )
+        };
+        let dev = device("test.example", Access::Read)?;
+        let other = device("other.example", Access::All)?;
+        let off = device("off.example", Access::Off)?;
+        let register = mcp_tools::install_for_test;
+        assert!(register(&db, &off.id, true).is_err());
+        register(&db, &dev.id, false)?;
+        assert!(mcp_tools::schemas(&db)?.is_empty());
+        register(&db, &dev.id, true)?;
+        let name = "plugin_tern_docker_logs";
+        let resolve = |d: &Device, args| mcp_tools::resolve(&db, d, name, args);
+        assert!(resolve(&other, json!({"container":"api"})).is_err());
+        for args in [
+            json!({"container":"api","tail":1001}),
+            json!({"container":"api --follow"}),
+            json!({"container":"api","command":"pwd"}),
+        ] {
+            assert!(resolve(&dev, args).is_err());
+        }
+        let (_, Action::Exec { command }) = resolve(&dev, json!({"container":"api"}))? else {
+            panic!()
+        };
+        assert_eq!(command, "docker logs --tail 200 --timestamps api");
+        let mut backend = Backend::new(db)?;
+        backend.enabled = true;
+        let hub = Arc::new(Mutex::new(backend));
+        let msg = json!({"id":1,"method":"tools/list","jsonrpc":"2.0"});
+        let response = dispatch(&hub, msg.clone(), 0).await.unwrap();
+        let tools = response["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 8);
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        assert_eq!(
+            tool["inputSchema"]["properties"]["device"]["enum"],
+            json!([dev.id])
+        );
+        let args = json!({"name":name,"arguments":{"device":dev.id,"container":"api"}});
+        let pending = call(&hub, &args, 0);
+        tokio::pin!(pending);
+        tokio::select! {_=&mut pending=>panic!("approval required"),_=tokio::time::sleep(Duration::from_millis(10))=>{}}
+        {
+            let mut app = hub.lock().unwrap();
+            let (key, ticket) = app.pending.iter().next().unwrap();
+            assert!(ticket.info["summary"].as_str().unwrap().contains(name));
+            let key = key.clone();
+            register(&app.db, &dev.id, false)?;
+            app.answer(&key, true)?;
+        }
+        assert!(pending.await.unwrap_err().to_string().contains("授权"));
+        assert_eq!(
+            dispatch(&hub, msg, 0).await.unwrap()["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .len(),
+            6
+        );
+        assert!(call(&hub, &args, 0).await.is_err());
+        Ok(())
+    }
     #[tokio::test(start_paused = true)]
     async fn timeout_denies_and_clears_ticket() -> Result<()> {
         let db = Store::open(std::path::Path::new(":memory:"))?;

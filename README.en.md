@@ -38,7 +38,9 @@ Devices are hidden from agents by default. Access levels control queries, file w
 
 ## Backups and plugins
 
-Enabled tools appear in a slim activity bar. Docker opens in a separate window for each device so you can search logs while using the terminal. Right-click a tool to open it in its own window.
+Open files, tunnels and Docker in the bottom panel. Drag to resize, dock on the right, float or maximize it. Edit remote YAML and other UTF-8 text files, preview Markdown, and combine log levels with text search. The plugin center opens over the current workspace.
+
+Docker 1.1.0 can expose read-only container lists and logs over MCP. Enable access per device in the plugin permissions. These tools are off by default and follow the device approval policy. See the [plugin SDK](plugins/README.md) for the manifest and parameters.
 
 Encrypted backups support local storage, WebDAV, OneDrive, Google Drive, GitHub and Gitee. Cloud drives require desktop OAuth configuration. Use private repositories. Restore merges additions and asks about conflicts. SSH passwords, private key contents, MCP tokens and plugin binaries stay out of the archive. Reinstall and authorize plugins separately.
 

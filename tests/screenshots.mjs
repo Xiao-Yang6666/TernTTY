@@ -12,6 +12,11 @@ try {
     deviceScaleFactor: 1.5,
   });
   page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on('pageerror', (e) => {
+    errors.push(String(e));
+    console.error(e);
+  });
   const folder = process.env.TERN_PREVIEW || 'docs/images';
   mkdirSync(folder, { recursive: true });
   const snap = async (name) => {
@@ -64,6 +69,14 @@ try {
     window.operations = [];
     window.inputs = [];
     const docker = {
+      kind: 'tool',
+      official: true,
+      version: '1.1.0',
+      action: '打开容器',
+      mcp: [
+        { name: 'list', operation: 'docker.list' },
+        { name: 'logs', operation: 'docker.logs' },
+      ],
       id: 'tern.docker',
       capability: 'docker.containers',
       name: 'Docker 容器',
@@ -72,6 +85,9 @@ try {
       scopes: ['demo', 'demo0'],
     };
     const clam = {
+      kind: 'tool',
+      official: true,
+      version: '1.0.0',
       id: 'tern.clam',
       name: '文件检查',
       capability: 'files.clamav',
@@ -85,6 +101,7 @@ try {
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
       transformCallback: () => 1,
       invoke: async (cmd, args) => {
+        if (cmd === 'plugin_catalog') return [];
         if (cmd === 'control') {
           if (args.op === 'snapshot')
             return {
@@ -92,12 +109,14 @@ try {
               recent,
               enabled: true,
               folders: [],
-              version: '0.6.2',
+              version: '0.6.3',
               prefs: { font: 16, typeface: 'Consolas' },
               tools: [
                 docker,
                 clam,
                 {
+                  kind: 'tool',
+                  version: '1.0.0',
                   id: 'sample.overview',
                   capability: 'sessions.count',
                   name: '会话概览',
@@ -107,6 +126,9 @@ try {
                   presentation: 'window',
                 },
                 {
+                  kind: 'tool',
+                  official: true,
+                  version: '1.0.0',
                   id: 'tern.logs',
                   capability: 'events.read',
                   name: '日志检测',
@@ -176,7 +198,9 @@ try {
               })),
             };
           if (d.op === 'logs')
-            return { logs: 'example server listening\nERROR <script>text</script>\nOK\n' };
+            return {
+              logs: '2026-12-16T03:04:10.326Z INFO example server listening\n2026-12-16T03:04:12.516Z DEBUG Pool · 8 active connections\n2026-12-16T03:04:12.935Z WARN Request took 851 ms\nERROR <script>text</script>\n2026-12-16T03:04:14.175Z ERR Request timeout · /api/status\n2026-12-16T03:04:16.451Z INFO Request complete · 200 OK\n',
+            };
           throw Error('已取消操作');
         }
         if (cmd === 'open_session') {
@@ -218,6 +242,18 @@ try {
             20,
           );
         if (cmd === 'files') {
+          const r = args.request;
+          if (r.op === 'read') {
+            const content = r.path.endsWith('.md')
+              ? '# Atlas · API\n\n## 快速开始\n\n服务配置位于 **config.yaml**。\n\n| 参数 | 默认值 |\n| --- | --- |\n| port | 8080 |\n| workers | 4 |\n\n> 修改配置后请检查日志。\n\n![图片](https://example.invalid/test.png) <script>alert(1)</script>'
+              : '\uFEFF# Atlas configuration\r\nserver:\r\n  port: 8080\r\n  enabled: true\r\n  name: "Atlas"\r\nservices:\r\n  - api\r\n  - worker\r\n';
+            return { content, size: content.length, revision: 'old' };
+          }
+          if (r.op === 'write') {
+            window.saved = r;
+            if (r.expected !== 'old') throw Error('远端内容已更改，未覆盖');
+            return { size: r.content.length, revision: 'new' };
+          }
           window.filesCalled++;
           if (window.delayFiles) await new Promise((resolve) => (window.finishFiles = resolve));
           const path = '/home/dev/workspace';
@@ -230,7 +266,7 @@ try {
             'Cargo.toml',
             'LICENSE',
             'README.md',
-            'rustfmt.toml',
+            'config.yaml',
           ].map((name, i) => ({
             name,
             dir: i < 4,
@@ -269,20 +305,60 @@ try {
     return child;
   }
   await snap('plugin-rail');
-  const child = await openTool('tern.docker');
-  await child.setViewportSize({ width: 990, height: 650 });
-  await child.locator('[data-container]').first().click();
-  await child.locator('#docker-log').getByText('listening', { exact: false }).waitFor();
-  assert.equal(await child.locator('[data-container-op]').count(), 0);
-  await child.fill('#log-search', 'error');
-  assert.equal(await child.innerText('#docker-log'), 'ERROR <script>text</script>');
-  await child.screenshot({ path: folder + '/docker.png' });
-  await page.bringToFront();
-  await page.locator('.xterm-helper-textarea').first().focus();
+  await click('#plugin-rail [data-act=plugins]');
+  await page.locator('#extension-float').waitFor();
+  await snap('plugin-float');
+  assert.equal(await page.isVisible('#sessions'), true);
+  await page.fill('#plugin-filter', 'Docker');
+  await page.keyboard.press('Escape');
+  assert.equal(
+    await page.evaluate(() => document.activeElement.classList.contains('xterm-helper-textarea')),
+    true,
+  );
+  await click('[data-tool="tern.docker"]');
+  await page.locator('[data-container]').first().click();
+  await page.locator('#docker-log').getByText('listening', { exact: false }).waitFor();
+  assert.equal(page.context().pages().length, 1);
+  assert.equal(await page.locator('[data-container-op]').count(), 0);
+  await snap('docker');
+  await click('[data-level=error]');
+  assert.equal(await page.locator('#docker-log .log-error').count(), 2);
+  await page.fill('#log-search', 'error');
+  assert.equal(await page.innerText('#docker-log'), 'ERROR <script>text</script>');
+  assert.equal(await page.locator('#docker-log script').count(), 0);
+  const grip = await page.locator('#dock-grip').boundingBox();
+  const height = await page.locator('#drawer').evaluate((el) => el.offsetHeight);
+  await page.mouse.move(grip.x + 25, grip.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 25, grip.y - 44);
+  await page.mouse.up();
+  assert.ok((await page.locator('#drawer').evaluate((el) => el.offsetHeight)) > height + 35);
+  await click('#dock [data-act=float-dock]');
+  const box = await page.locator('#dock-stack').boundingBox();
+  await page.mouse.move(box.x + 360, box.y + 18);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 310, box.y - 35);
+  await page.mouse.up();
+  assert.ok((await page.locator('#dock-stack').boundingBox()).x < box.x - 35);
+  await snap('floating');
   await page.keyboard.type('abc');
   await page.waitForFunction(() => window.inputs.join('').includes('abc'));
-  assert.equal(await child.inputValue('#log-search'), 'error');
-  await click('#instruments [data-act=files]');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.inputs.join('').includes('\x1b'));
+  assert.equal(await page.isVisible('#docker-log'), true);
+  await click('#dock [data-act=max-dock]');
+  await page.locator('#desk.maximized').waitFor({ state: 'attached' });
+  await click('#dock [data-act=max-dock]');
+  await click('#dock [data-act=float-dock]');
+  await click('#dock [data-act=move-dock]');
+  await page.locator('#desk.right').waitFor({ state: 'attached' });
+  await snap('docker-right');
+  await click('#dock [data-act=move-dock]');
+  await click('#dock [data-act=tunnels]');
+  await page.locator('.tunnel-list').waitFor();
+  await click('#dock [data-act=docker]');
+  assert.equal(await page.inputValue('#log-search'), 'error');
+  await click('#dock [data-act=files]');
   await page.locator('[data-entry]').first().waitFor();
   await snap('workspace');
   await page.locator('[data-entry]').first().click({ button: 'right' });
@@ -299,15 +375,40 @@ try {
   assert.equal(await page.isDisabled('[data-rename]'), true);
   await page.evaluate(() => window.finishFiles());
   await page.locator('.action-menu').waitFor({ state: 'detached' });
-  await click('#instruments [data-act=files]');
+  await click('#dock [data-act=files]');
   assert.equal(await page.isVisible('#drawer'), false);
-  await click('#instruments [data-act=files]');
+  await click('#dock [data-act=files]');
   assert.equal(await page.evaluate(() => window.filesCalled), 2);
   assert.equal(await page.isVisible('#list-progress'), false);
+  await page.getByText('README.md', { exact: true }).first().click();
+  await page.locator('#doc-render h1').waitFor();
+  assert.equal(await page.locator('#doc-render img,#doc-render script').count(), 0);
+  await snap('markdown');
+  await click('#doc-preview');
+  await page.locator('.cm-content').waitFor();
+  await click('#doc-close');
+  await page.getByText('config.yaml', { exact: true }).first().click();
+  await page.locator('.cm-content').waitFor();
+  await snap('yaml');
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('version: 2');
+  await page.keyboard.press('Control+s');
+  await page.locator('#doc-status').getByText('已保存', { exact: false }).waitFor();
+  const saved = await page.evaluate(() => window.saved);
+  assert.ok(saved.content.startsWith('\uFEFF# Atlas configuration\r\n'));
+  assert.ok(saved.content.endsWith('version: 2'));
+  await page.keyboard.type('3');
+  await page.keyboard.press('Control+s');
+  await page.locator('#doc-status').getByText('未覆盖', { exact: false }).waitFor();
+  await click('#doc-min');
+  await click('#resume-document');
+  await click('#doc-close');
+  await click('#modal [type=submit]');
+  await page.locator('#document-window').waitFor({ state: 'detached' });
   await click('[data-act=home]');
   await click('[data-act=tab]');
   assert.equal(await page.isVisible('#drawer'), false);
-  assert.equal(await page.evaluate(() => window.filesCalled), 2);
+  assert.equal(await page.evaluate(() => window.filesCalled), 3);
   await page.locator('[data-act=approvals]').click();
   await page.locator('[data-act=approve]').waitFor();
   await snap('approval');
@@ -315,14 +416,15 @@ try {
   await page.keyboard.press('Control+Shift+t');
   await click('[data-pick][data-id=demo0]');
   await page.locator('#readings').getByText('12%').waitFor();
-  const second = await openTool('tern.docker');
+  await click('#dock [data-act=docker]');
+  const second = page;
   await second.locator('[data-container]').first().click();
   await second.click('[data-container-op=stop]');
   await second.locator('#docker-status').getByText('已取消操作').waitFor();
   await second.locator('[data-container]').nth(1).click();
   await second.locator('[data-container-op=start]').waitFor();
-  assert.equal(await child.inputValue('#log-search'), 'error');
-  await second.close();
+  assert.equal(await second.inputValue('#log-search'), '');
+  await click('#dock [data-act=dock-close]');
   const overview = await openTool('sample.overview');
   await overview.getByText('在线比例').waitFor();
   await overview.close();
@@ -334,7 +436,7 @@ try {
   await scanner.click('#modal [data-act=cancel]');
   assert.equal(await scanner.isVisible('#modal'), false);
   await scanner.close();
-  await child.close();
+  assert.deepEqual(errors, []);
   await click('[data-act=launch]');
   await click('[data-pick=local]');
   await click('[data-act=launch]');

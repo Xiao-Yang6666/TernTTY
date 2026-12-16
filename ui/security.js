@@ -114,6 +114,14 @@ export async function securityContent() {
   if (!el) return;
   if (app.security === 'connect') {
     const enabled = app.devices.filter((d) => d.access !== 'off');
+    const pluginTools = (app.tools || [])
+      .filter((t) => t.enabled && t.mcp?.length)
+      .flatMap((t) =>
+        t.mcp.map((method) => ({
+          name: 'plugin_' + t.id.replace('.', '_') + '_' + method.name,
+          count: enabled.filter((d) => t.mcpScopes?.includes(d.id)).length,
+        })),
+      );
     el.innerHTML = `<div class="block">
       <div class="line"><div class="tile mint">${icon('PlugZap', 22)}</div><div><h3>本机 MCP 服务</h3><small>${esc(app.endpoint)}</small></div><span class="push tag ${app.enabled ? 'read' : 'off'}">${app.error ? '异常' : app.enabled ? '已启用' : '已暂停'}</span></div>
       ${app.error ? `<p class="danger">${esc(app.error)}</p>` : '<p>智能体使用同一份设备清单，所有请求都经过设备策略和审批。仅授权选中的设备。这里仅改变当前状态，启动行为请在通用中设置。</p>'}
@@ -121,7 +129,14 @@ export async function securityContent() {
       <small>复制内容包含本机访问令牌，重置后需更新智能体配置。</small>
     </div>
     <div class="section-title"><h3>已授权 ${enabled.length} 台设备</h3></div>
-    <p>在首页将鼠标移到设备上，点击盾牌图标即可设置访问范围和审批方式。</p>`;
+    <p>在首页将鼠标移到设备上，点击盾牌图标即可设置访问范围和审批方式。</p>
+    ${
+      pluginTools.length
+        ? `<div class="block"><h3>插件工具</h3>
+    ${pluginTools.map((t) => `<div class="line"><code>${esc(t.name)}</code><small class="push">${t.count ? '已授权 ' + t.count + ' 台设备' : '未开放'}</small></div>`).join('')}
+    <small>在插件中心的「已安装 → … → 管理权限」中逐台授权。授权变动后请刷新智能体工具列表。</small></div>`
+        : ''
+    }`;
   } else if (app.security === 'policy') {
     el.innerHTML = `<div class="block"><h3>设备权限始终优先</h3><p>即使智能体选择完全访问，也只可使用本机开放的内置命令和文件工具。系统管理、脚本和复合命令默认拦截。人工终端独立使用。</p>
       <details><summary>查看全部内置命令</summary><p>只读查询</p><div class="chips">${[...app.allow, 'systemctl status/is-active/is-enabled <服务名>'].map((cmd) => `<code>${esc(cmd)}</code>`).join('')}</div>

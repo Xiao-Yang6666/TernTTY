@@ -180,7 +180,7 @@ pub fn check_path(path: &str) -> Result<()> {
 }
 
 // Parse the whole command and rebuild it. No arbitrary CLI flags, shell syntax or follow mode.
-fn container_name(name: &str) -> bool {
+pub(crate) fn container_name(name: &str) -> bool {
     name.len() <= 128
         && name
             .as_bytes()

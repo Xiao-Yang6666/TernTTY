@@ -6,7 +6,7 @@ const windows = () => !app.platform || app.platform === 'windows';
 import '@xterm/xterm/css/xterm.css';
 import './style.css';
 import { renderRail, resetTools, windowAlerts } from './tools.js';
-import { extensionsPage } from './extensions.js';
+import { extensionsPage, toggleExtensions, closeExtensions } from './extensions.js';
 import { loadAppearance, appearancePage, renderWidgets } from './appearance.js';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -43,6 +43,7 @@ import {
 } from './sessions.js';
 import { securityContent, securityPage, securityAction, queuePanel, poll } from './security.js';
 import { tree, bindTree, addDevice, deviceAction } from './devices.js';
+import { minimizeDocument } from './document.js';
 import { openFiles, fileAction } from './files.js';
 import { syncWorkspace, dismissPanel, workspaceAction } from './workspace.js';
 const nameOf = (p) => p?.dev?.name || (p?.wsl ? 'WSL' : windows() ? 'PowerShell' : '本地终端');
@@ -221,6 +222,7 @@ function preferences() {
     ${check('completion', '命令补全', '输入时显示建议，Alt + / 可随时唤起')}
     ${check('restore', '恢复会话', '启动时重新打开上次的标签和分屏', false)}
     <h3>SSH 工作区</h3>
+    ${check('dockRight', '文件和隧道放在右侧', '默认在终端下方，也可通过面板位置按钮随时切换', false)}
     ${check('autoFiles', '自动打开文件', '默认关闭，点击「文件」时加载 SFTP 目录', false)}
     ${check('metrics', '设备性能', '在当前 SSH 会话中每 5 秒读取 Linux 处理器、内存和磁盘用量')}
     <div class="pref"><span>最近连接<small>保留最近 12 个连接，清空记录不会删除设备。</small></span>${btn('clear-recent', 'Trash2', '清空最近连接', '清空')}</div>
@@ -319,6 +321,7 @@ function rename(tab) {
   input.select();
 }
 export function render() {
+  closeExtensions(false);
   renderBar();
   renderStatus();
   const terminal = app.page === 'term';
@@ -377,6 +380,11 @@ export function home(focus = false) {
 }
 async function act(target) {
   const action = target.dataset.act;
+  if (
+    ['home', 'settings', 'security', 'tab', 'launch', 'plugins'].includes(action) &&
+    $('#document-window:not([hidden])')
+  )
+    minimizeDocument();
   const id = target.closest('[data-id]')?.dataset.id;
   const dev = device(id);
   const tab = app.tabs.find((t) => t.id === target.closest('[data-tab]')?.dataset.tab);
@@ -443,6 +451,10 @@ async function act(target) {
     case 'files':
       if (dev) return openFiles(dev);
       return workspaceAction(action, target);
+    case 'docker':
+    case 'float-dock':
+    case 'max-dock':
+    case 'move-dock':
     case 'metrics-retry':
     case 'tunnels':
     case 'add-tunnel':
@@ -464,15 +476,12 @@ async function act(target) {
       await deviceAction(action, target, dev);
       break;
     case 'plugins':
-      app.security = 'extensions';
-      app.page = 'security';
-      closePanel();
-      render();
-      $('#home').scrollTop = 0;
+      toggleExtensions();
       break;
     case 'approvals':
       app.drawer === 'queue' ? closePanel() : queuePanel();
       break;
+    case 'dock-close':
     case 'close-panel':
       dismissPanel();
       break;
@@ -495,8 +504,20 @@ document.addEventListener(
   (e) => {
     if (modal.open || $('.action-menu')) return;
     const key = e.key.toLowerCase();
+    if (e.target.closest('#document-window')) return;
+    if ($('#extension-float')) {
+      if (key === 'escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeExtensions();
+        return;
+      }
+      if (e.target.closest('#extension-float')) return;
+    }
     if (key === 'escape' && $('.suggestions:not([hidden])')) return;
-    if (key === 'escape' && app.drawer) {
+    if (key === 'escape' && app.drawer && !e.target.closest('.xterm-helper-textarea')) {
+      e.preventDefault();
+      e.stopPropagation();
       dismissPanel();
       return;
     }

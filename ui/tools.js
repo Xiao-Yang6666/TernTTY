@@ -15,7 +15,7 @@ import {
 } from './common.js';
 import { active, panes } from './sessions.js';
 import { currentDirectory } from './files.js';
-import { sameTarget } from './workspace.js';
+import { sameTarget, showDocker, forgetDocker, syncWorkspace } from './workspace.js';
 import { mergeHistory } from './history.js';
 import './tools.css';
 import { alertRow, result } from './tool-view.js';
@@ -56,7 +56,7 @@ function targets(tool) {
       p.dev &&
       tool.scopes.includes(p.dev.id) &&
       sameTarget(p.dev, device(p.dev.id)) &&
-      !map.has(p.dev.id)
+      (!map.has(p.dev.id) || (tool.capability === 'docker.containers' && p === active()))
     )
       map.set(p.dev.id, { key: p.dev.id, name: p.dev.name, id: p.id });
   }
@@ -77,7 +77,7 @@ function preferredTarget(tool) {
     (!selected && available.size === 1 ? available.values().next().value : null)
   );
 }
-const standalone = (t) => t.capability === 'docker.containers' || t.presentation === 'window';
+const standalone = (t) => t.capability !== 'docker.containers' && t.presentation === 'window';
 export function toolGlyph(t) {
   return (
     {
@@ -88,12 +88,23 @@ export function toolGlyph(t) {
     }[t.capability] || 'PlugZap'
   );
 }
+function dockDocker(tool, h, float = false) {
+  if (!h || !valid(tool, h)) throw Error('请先连接已授权的设备');
+  return showDocker(
+    tool,
+    panes().find((p) => p.id === h.id),
+    float,
+  );
+}
 function popOut(tool, h) {
   if (!h || !valid(tool, h)) throw Error('请先连接已授权的设备');
   return invoke('open_plugin_window', { plugin: tool.id, revision: tool.revision, id: h.id });
 }
 export function renderRail() {
   const rail = $('#plugin-rail');
+  rail.onmousedown = (event) => {
+    if (event.button === 0 && app.page === 'term') event.preventDefault();
+  };
   const tools = enabled();
   rail.hidden = !tools.length;
   if (!tools.length) {
@@ -106,7 +117,7 @@ export function renderRail() {
       const count = history.filter((a) => a.plugin === t.id && !a.read).length;
       const title =
         t.name + (standalone(t) ? ' · 独立窗口' : '') + (count ? ' · ' + count + ' 条未读' : '');
-      return `<button data-tool="${esc(t.id)}" aria-label="${esc(title)}" title="${esc(title)}" aria-pressed="${panelId === t.id}">${icon(toolGlyph(t), 21)}${count ? `<b>${count}</b>` : ''}</button>`;
+      return `<button data-tool="${esc(t.id)}" aria-label="${esc(title)}" title="${esc(title)}" aria-pressed="${panelId === t.id || (app.drawer === 'docker' && app.dockerTool === t.id)}">${icon(toolGlyph(t), 21)}${count ? `<b>${count}</b>` : ''}</button>`;
     })
     .join('');
   if (rail.dataset.state === html) return;
@@ -121,7 +132,9 @@ export function renderRail() {
       if (!tool) return;
       const h = preferredTarget(tool);
       actionMenu(b, [
-        ['detach', '在独立窗口打开', 'ExternalLink', () => popOut(tool, h), !h],
+        tool.capability === 'docker.containers'
+          ? ['detach', '在悬浮面板打开', 'PanelsTopLeft', () => dockDocker(tool, h, true), !h]
+          : ['detach', '在独立窗口打开', 'ExternalLink', () => popOut(tool, h), !h],
         [
           'panel',
           tool.capability === 'docker.containers' ? '选择设备' : '在侧面板打开',
@@ -162,6 +175,8 @@ function persist() {
   }
 }
 export function resetTools() {
+  forgetDocker();
+  if (app.page === 'term') syncWorkspace();
   clearInterval(timer);
   migrateAlerts();
   const live = new Set(enabled().flatMap((p) => p.scopes.map((key) => jobKey(p, key))));
@@ -275,6 +290,8 @@ export function toolsPanel(preferred, forcePanel = false) {
   if (!tool) return;
   const target = preferredTarget(tool);
   let selected = target?.key;
+  if (tool.capability === 'docker.containers' && target && !forcePanel)
+    return dockDocker(tool, target);
   if (standalone(tool) && target && !forcePanel) return popOut(tool, target);
   app.drawer = 'tools';
   const docker = tool.capability === 'docker.containers';
@@ -343,7 +360,7 @@ export function toolsPanel(preferred, forcePanel = false) {
       root.replaceChildren();
       draw();
     };
-    $('#tool-run').onclick = () => (docker ? detach() : execute(pick, h));
+    $('#tool-run').onclick = () => (docker ? run(() => dockDocker(pick, h)) : execute(pick, h));
     if (periodic) {
       $('#tool-hours').onchange = (e) => {
         s.hours = Number(e.target.value);

@@ -17,6 +17,9 @@ use std::{
 use tauri::State;
 use wasmi::{Config, EnforcedLimits, Engine, Linker, Module, StoreLimitsBuilder};
 
+#[path = "plugin_mcp.rs"]
+pub mod mcp_tools;
+
 pub const MAX_BYTES: usize = 1100 * 1024;
 const PREFIX: &str = "tool:";
 const OFFICIAL: &str = include_str!("release.pub");
@@ -51,6 +54,8 @@ struct Manifest {
     capability: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     presentation: Option<Presentation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mcp: Vec<mcp_tools::Declaration>,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -127,6 +132,7 @@ impl Package {
                 && label(&m.description, 160),
             "插件描述格式无效"
         );
+        mcp_tools::validate(&m.capability, &m.mcp)?;
         valid_version(&m.version)?;
         let bytes = STANDARD.decode(wasm)?;
         ensure!(bytes.len() <= 768 * 1024, "模块过大");
@@ -250,6 +256,8 @@ struct Installed {
     text: String,
     enabled: bool,
     scopes: HashMap<String, String>,
+    #[serde(default)]
+    mcp_scopes: HashSet<String>,
     revision: String,
 }
 fn binding(dev: &Device) -> String {
@@ -305,6 +313,11 @@ pub fn list(db: &Store) -> Result<Vec<Value>> {
                 .map(|(key, _)| key)
                 .collect();
             info["enabled"] = json!(item.enabled && !ids.is_empty());
+            info["mcpScopes"] = json!(
+                ids.iter()
+                    .filter(|id| item.mcp_scopes.contains(**id))
+                    .collect::<Vec<_>>()
+            );
             info["scopes"] = json!(ids);
             info["revision"] = json!(item.revision);
             Ok(info)
@@ -329,6 +342,8 @@ pub struct Change {
     text: Option<String>,
     #[serde(default)]
     scopes: Vec<String>,
+    #[serde(default, rename = "mcpScopes")]
+    mcp_scopes: HashSet<String>,
 }
 fn change(db: &Store, c: Change, package: Option<Package>) -> Result<Vec<Value>> {
     let key = format!("{PREFIX}{}", c.id);
@@ -354,6 +369,7 @@ fn change(db: &Store, c: Change, package: Option<Package>) -> Result<Vec<Value>>
                     text: c.text.context("缺少插件包")?,
                     enabled: true,
                     scopes: grants(db, &pkg.meta.capability, &c.scopes)?,
+                    mcp_scopes: HashSet::new(),
                     revision: uid(),
                 }
             }
@@ -374,7 +390,28 @@ fn change(db: &Store, c: Change, package: Option<Package>) -> Result<Vec<Value>>
         if item.scopes.is_empty() {
             item.enabled = false
         }
+        if !c.mcp_scopes.is_empty() {
+            ensure!(
+                item.enabled && !Package::parse(&item.text)?.meta.mcp.is_empty(),
+                "插件未声明 MCP 工具"
+            );
+            for id in &c.mcp_scopes {
+                ensure!(
+                    item.scopes.contains_key(id)
+                        && db.device(id)?.0.access != crate::store::Access::Off,
+                    "请先为该设备启用 MCP 并授权插件"
+                );
+            }
+        }
+        item.mcp_scopes = c.mcp_scopes;
         db.put(&key, &serde_json::to_string(&item)?)?;
+        if !item.mcp_scopes.is_empty() {
+            let _ = db.log(
+                &c.id,
+                "插件 MCP 授权",
+                &format!("{} 台设备", item.mcp_scopes.len()),
+            );
+        }
     }
     let action = match c.op.as_str() {
         "install" if c.revision.is_some() => "更新",
@@ -408,7 +445,12 @@ pub async fn plugin_manage(
         None
     };
     let id = c.id.clone();
-    let result = change(&hub.lock().unwrap().db, c, package).map_err(err)?;
+    let result = {
+        let mut backend = hub.lock().unwrap();
+        let result = change(&backend.db, c, package).map_err(err)?;
+        backend.pending.retain(|_, p| p.info["plugin"] != id);
+        result
+    };
     crate::plugin_windows::plugin_changed(&app, &id);
     Ok(result)
 }
@@ -816,6 +858,7 @@ mod tests {
         let before = change(
             &db,
             Change {
+                mcp_scopes: HashSet::new(),
                 op: "install".into(),
                 id: id.into(),
                 text: Some(first),
@@ -828,6 +871,7 @@ mod tests {
         let after = change(
             &db,
             Change {
+                mcp_scopes: HashSet::new(),
                 op: "install".into(),
                 id: id.into(),
                 text: Some(second.clone()),
@@ -883,6 +927,7 @@ mod tests {
         let rows = change(
             &db,
             Change {
+                mcp_scopes: HashSet::new(),
                 op: "install".into(),
                 id: "tern.docker".into(),
                 scopes: vec![dev.id.clone()],
@@ -982,6 +1027,7 @@ mod tests {
         let items = change(
             &db,
             Change {
+                mcp_scopes: HashSet::new(),
                 op: "install".into(),
                 id: id.clone(),
                 scopes: vec!["local".into()],
@@ -998,6 +1044,7 @@ mod tests {
         change(
             &db,
             Change {
+                mcp_scopes: HashSet::new(),
                 op: "disable".into(),
                 id: id.clone(),
                 scopes: vec![],
@@ -1010,6 +1057,7 @@ mod tests {
         change(
             &db,
             Change {
+                mcp_scopes: HashSet::new(),
                 op: "remove".into(),
                 id,
                 scopes: vec![],

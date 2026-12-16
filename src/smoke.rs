@@ -43,11 +43,26 @@ async fn sftp_round_trip() -> Result<()> {
         client.read(&path, local.to_str(), 0, |_| {}).await?;
         ensure!(std::fs::read_to_string(&local)? == value, "下载内容不一致");
         client
-            .write(&path, local.to_str(), "", true, |_| {})
+            .write(&path, local.to_str(), "", true, None, |_| {})
             .await?;
         ensure!(
             client.agent(&read).await?["content"] == value,
             "上传校验失败"
+        );
+        let rev = sftp::text_revision(&value);
+        client
+            .write(&path, None, "edited\r\n", true, Some(&rev), |_| {})
+            .await?;
+        ensure!(
+            client
+                .write(&path, None, "stale", true, Some(&rev), |_| {})
+                .await
+                .is_err(),
+            "未拦截旧版本保存"
+        );
+        ensure!(
+            client.read(&path, None, 256, |_| {}).await?["content"] == "edited\r\n",
+            "文件内容异常"
         );
         Ok::<_, anyhow::Error>(())
     }

@@ -1,3 +1,5 @@
+import { openDocument } from './document.js';
+import { sameTarget } from './workspace.js';
 import { openTarget } from './sessions.js';
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -11,10 +13,10 @@ import {
   confirmAction,
   closePanel,
   dialog,
+  device,
   esc,
   field,
   icon,
-  modal,
   panel,
   time,
   toast,
@@ -128,9 +130,9 @@ export async function openFiles(dev, path = locations.get(dev?.id) || '.') {
   app.drawer = 'files';
   panel(
     '文件 · ' + dev.name,
-    `<div class="toolbar">${btn('fs-up', 'ArrowUp', '返回上级目录')}<input id="path" aria-label="远程目录" value="${esc(path)}">${btn('fs-refresh', 'RefreshCw', '刷新')}</div>
+    `<div class="file-tools"><div class="toolbar">${btn('fs-up', 'ArrowUp', '返回上级目录')}<input id="path" aria-label="远程目录" value="${esc(path)}">${btn('fs-refresh', 'RefreshCw', '刷新')}</div>
       <div class="toolbar">${btn('fs-upload', 'Upload', '上传文件', '上传')}${btn('fs-mkdir', 'FolderPlus', '新建目录')}${btn('fs-new', 'FilePlus2', '新建文件')}<span class="muted push" id="file-count"></span></div>
-      <div class="searchbox file-search">${icon('Search', 14)}<input id="file-filter" value="${esc(query)}" placeholder="筛选当前目录"></div>
+      <div class="searchbox file-search">${icon('Search', 14)}<input id="file-filter" value="${esc(query)}" placeholder="筛选当前目录"></div></div>
       <div id="list-progress" role="status"></div>
       <div class="filelist"></div><div class="panel-bottom" id="transfer">SFTP · ${esc(dev.host)}</div>`,
   );
@@ -344,6 +346,8 @@ export async function fileAction(action, target) {
       entry.dir
         ? ['browse', '打开目录', 'FolderOpen', () => openFiles(dev, source)]
         : item('download', '下载', 'Download', () => fileAction('fs-download', target)),
+      !entry.dir &&
+        item('edit-file', '查看与编辑', 'FileText', () => fileAction('fs-open', target)),
       item('rename', '重命名', 'Pencil', () =>
         dialog(
           '重命名',
@@ -412,26 +416,19 @@ export async function fileAction(action, target) {
       break;
     }
     case 'fs-open':
-      toast('正在读取文件…');
-      {
-        const result = await request(ctx, 'read', source);
-        if (current !== ctx || app.drawer !== 'files') return;
-        dialog(
-          entry.name,
-          `<textarea class="editor" spellcheck="false" name="content"></textarea><small>UTF-8 · ${bytes(result.size)} · 原子替换保存</small>`,
-          '保存至远端',
-          async (form) => {
-            const content = result.content.includes('\r\n')
-              ? form.get('content').replace(/\r?\n/g, '\r\n')
-              : form.get('content');
-            await request(ctx, 'write', source, { content });
-            refresh();
-            toast('文件已保存');
-          },
-          true,
-        );
-        $('.editor', modal).value = result.content;
-      }
-      break;
+      return openDocument({
+        dev,
+        path: source,
+        entry,
+        read: () => request(ctx, 'read', source),
+        write: (content, expected) => {
+          if (!sameTarget(dev, device(dev.id))) throw Error('设备连接已更改，请重新打开文件');
+          return request(ctx, 'write', source, { content, expected });
+        },
+        refresh: () => {
+          if (visible(current) && current.dev.id === dev.id && current.path === path)
+            openFiles(dev, path);
+        },
+      });
   }
 }

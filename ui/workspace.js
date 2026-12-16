@@ -9,12 +9,15 @@ import {
   field,
   dialog,
   panel,
+  updateDock,
   closePanel,
   toast,
   run,
   address,
 } from './common.js';
 import { active, panes, selectTab } from './sessions.js';
+import { dockerPanel } from './docker.js';
+import { save } from './appearance.js';
 import { openFiles } from './files.js';
 
 export const sameTarget = (a, b) =>
@@ -88,15 +91,160 @@ function drawReadings(p) {
       m ? '根分区 · ' + unit(m.disk) + ' / ' + unit(m.capacity) : '根分区',
     );
 }
+function dockerFor(p) {
+  return app.tools?.find(
+    (t) => t.enabled && t.capability === 'docker.containers' && t.scopes.includes(p.dev.id),
+  );
+}
+export function showDocker(tool, p, float = false) {
+  if (
+    !p?.ready ||
+    !p.id ||
+    !tool?.enabled ||
+    !tool.scopes.includes(p.dev.id) ||
+    !sameTarget(p.dev, device(p.dev.id))
+  )
+    return toast('请先连接已授权的设备', true);
+  if (app.page !== 'term' || p !== active()) {
+    p.tab.active = p;
+    selectTab(p.tab);
+  }
+  if (!float && app.drawer === 'docker' && app.dockerTool === tool.id) return dismissPanel();
+  p.panel = 'docker';
+  app.drawer = 'docker';
+  app.dockerTool = tool.id;
+  panel('Docker', '');
+  const previous = p.docker;
+  if (
+    !previous ||
+    previous.tool !== tool.id ||
+    previous.revision !== tool.revision ||
+    previous.id !== p.id ||
+    previous.access !== device(p.dev.id).access
+  ) {
+    const root = document.createElement('div');
+    p.docker = {
+      root,
+      tool: tool.id,
+      revision: tool.revision,
+      id: p.id,
+      access: device(p.dev.id).access,
+    };
+    p.docker.onAttach = dockerPanel(root, {
+      tool,
+      id: p.id,
+      name: p.dev.name,
+      access: device(p.dev.id).access,
+    });
+  }
+  $('#drawer').append(p.docker.root);
+  p.docker.onAttach();
+  if (float) {
+    $('#desk').classList.remove('maximized');
+    $('#desk').classList.add('floating');
+    updateDock();
+    const rect = $('#dock-stack').getBoundingClientRect();
+    clampFloat(rect.left, rect.top);
+  }
+  p.term.focus();
+}
+export function forgetDocker() {
+  for (const p of panes())
+    if (
+      p.docker &&
+      !app.tools?.some(
+        (t) =>
+          t.id === p.docker.tool &&
+          t.enabled &&
+          t.revision === p.docker.revision &&
+          t.scopes.includes(p.dev.id) &&
+          device(p.dev.id)?.access === p.docker.access &&
+          sameTarget(p.dev, device(p.dev.id)),
+      )
+    ) {
+      if (p === active() && app.drawer === 'docker') dismissPanel();
+      p.docker = null;
+    }
+}
+function clampFloat(left, top) {
+  const box = $('#dock-stack');
+  box.style.left = Math.max(0, Math.min(left, innerWidth - box.offsetWidth)) + 'px';
+  box.style.top = Math.max(0, Math.min(top, innerHeight - box.offsetHeight)) + 'px';
+}
+window.addEventListener('resize', () => {
+  if ($('#desk.floating:not(.maximized)')) {
+    const box = $('#dock-stack').getBoundingClientRect();
+    clampFloat(box.left, box.top);
+  }
+});
+function initDock(dock) {
+  const desk = $('#desk');
+  dock.onmousedown = (e) => {
+    if (e.button === 0) e.preventDefault();
+  };
+  dock.onpointerdown = (e) => {
+    if (
+      !app.drawer ||
+      e.button !== 0 ||
+      desk.classList.contains('maximized') ||
+      e.target.closest('button')
+    )
+      return;
+    const box = $('#dock-stack').getBoundingClientRect();
+    const floating = desk.classList.contains('floating');
+    if (!floating && e.target.id !== 'dock-grip') return;
+    const right = desk.classList.contains('right');
+    dock.setPointerCapture(e.pointerId);
+    dock.onpointermove = (event) => {
+      if (!dock.hasPointerCapture(event.pointerId)) return;
+      if (floating)
+        clampFloat(box.left + event.clientX - e.clientX, box.top + event.clientY - e.clientY);
+      else if (right)
+        desk.style.setProperty(
+          '--dock-width',
+          Math.max(406, Math.min(desk.clientWidth * 0.7, box.right - event.clientX)) + 'px',
+        );
+      else
+        desk.style.setProperty(
+          '--dock-height',
+          Math.max(
+            198,
+            Math.min(desk.clientHeight * 0.7, box.bottom - event.clientY - dock.offsetHeight),
+          ) + 'px',
+        );
+    };
+    dock.onlostpointercapture = () => {
+      dock.onpointermove = null;
+    };
+  };
+}
 let shown;
 export function syncWorkspace() {
   const p = app.page === 'term' ? active() : null;
   const remote = p?.dev;
   const changed = p !== shown;
-  if (changed && ['files', 'tunnels', 'tools'].includes(app.drawer)) closePanel();
+  if (changed && ['files', 'tunnels', 'tools', 'docker'].includes(app.drawer)) closePanel();
   shown = p;
   const valid = remote && p.id && p.ready && sameTarget(remote, device(remote.id));
   watch(valid && app.prefs.metrics !== false ? p : null);
+  const dock = $('#dock');
+  const docker = valid && dockerFor(p);
+  const controls = remote
+    ? btn('files', 'FolderOpen', 'SFTP 文件', '文件') +
+      btn('tunnels', 'Network', '查看隧道', '隧道' + (p.tunnels.size ? ' ' + p.tunnels.size : '')) +
+      (docker ? btn('docker', 'Boxes', 'Docker 容器', 'Docker') : '') +
+      btn('add-tunnel', 'Plus', '快速添加隧道')
+    : '';
+  const move = app.prefs.dockRight
+    ? btn('move-dock', 'PanelBottomOpen', '将面板移到底部')
+    : btn('move-dock', 'PanelRightOpen', '将面板移到右侧');
+  dock.innerHTML = remote
+    ? `<div id="dock-grip" title="拖动调整大小"></div>${controls}<span class="push" id="dock-device">${esc(remote.name)}</span>${move}<div data-dock-open>${btn('float-dock', 'PanelsTopLeft', '悬浮面板')}${btn('max-dock', 'Maximize2', '最大化面板')}${btn('dock-close', 'X', '收起面板')}</div>`
+    : '';
+  if (remote) {
+    $('#dock [data-act=add-tunnel]').disabled = !valid;
+    initDock(dock);
+  }
   const el = $('#instruments');
   el.hidden = !p;
   const tools =
@@ -104,6 +252,7 @@ export function syncWorkspace() {
     btn('split-cols', 'Columns2', '左右分屏') +
     btn('split-rows', 'Rows2', '上下分屏');
   if (!remote) {
+    updateDock();
     el.innerHTML = p
       ? '<span class="where">' +
         (p.wsl ? 'WSL' : app.platform && app.platform !== 'windows' ? '本地终端' : 'PowerShell') +
@@ -114,14 +263,15 @@ export function syncWorkspace() {
     return;
   }
   el.innerHTML = `<span class="where"><i class="dot ${p.ready ? 'live' : ''}"></i>${esc(p.ready ? address(remote) : p.state === 'offline' ? '已断开' : '正在连接 · ' + remote.name)}</span>
-    <div id="readings"></div><div class="line push session-tools">${tools}<i class="separator"></i>
-    ${btn('files', 'FolderOpen', 'SFTP 文件', '文件')}
-    ${btn('tunnels', 'Network', '查看隧道', '隧道' + (p.tunnels.size ? ' ' + p.tunnels.size : ''))}
-    ${btn('add-tunnel', 'Plus', '快速添加隧道')}</div>`;
+    <div id="readings"></div><div class="line push session-tools">${tools}<span class="dock-shortcuts">${controls}${move}</span></div>`;
   drawReadings(p);
-  $('[data-act=files]', el).setAttribute('aria-pressed', String(app.drawer === 'files'));
+  updateDock();
   $('[data-act=add-tunnel]', el).disabled = !valid;
-  if (!valid && p.state === 'offline' && ['files', 'tunnels', 'tools'].includes(app.drawer))
+  if (
+    !valid &&
+    p.state === 'offline' &&
+    ['files', 'tunnels', 'tools', 'docker'].includes(app.drawer)
+  )
     closePanel();
   if (valid && !app.drawer && p.panel === undefined && app.prefs.autoFiles === true) {
     p.panel = 'files';
@@ -129,9 +279,10 @@ export function syncWorkspace() {
   } else if (valid && !app.drawer && p.panel === 'tunnels') showTunnels(p);
 }
 export function dismissPanel() {
-  if (app.page === 'term' && active() && ['files', 'tunnels'].includes(app.drawer))
+  if (app.page === 'term' && active() && ['files', 'tunnels', 'docker'].includes(app.drawer))
     active().panel = 'closed';
   closePanel();
+  if (app.page === 'term') active()?.term.focus();
 }
 function showTunnels(p) {
   p.panel = 'tunnels';
@@ -156,6 +307,31 @@ function showTunnels(p) {
 export async function workspaceAction(action, target) {
   const p = active();
   if (!p?.dev || app.page !== 'term') return;
+  if (action === 'docker') return showDocker(dockerFor(p), p);
+  if (action === 'float-dock' || action === 'max-dock') {
+    const desk = $('#desk');
+    if (action === 'float-dock') {
+      desk.classList.remove('maximized');
+      desk.classList.toggle('floating');
+    } else desk.classList.toggle('maximized');
+    updateDock();
+    if ($('#desk.floating:not(.maximized)')) {
+      const box = $('#dock-stack').getBoundingClientRect();
+      clampFloat(box.left, box.top);
+    }
+    p.term.focus();
+    return;
+  }
+  if (action === 'move-dock') {
+    $('#desk').classList.remove('floating', 'maximized');
+    try {
+      await save({ dockRight: !app.prefs.dockRight });
+    } finally {
+      syncWorkspace();
+    }
+    if (app.page === 'term' && active() === p) p.term.focus();
+    return;
+  }
   if (action === 'metrics-retry') {
     watch(null);
     syncWorkspace();

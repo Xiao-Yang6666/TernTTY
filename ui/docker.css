@@ -2,26 +2,6 @@
   height: 100vh;
   background: var(--panel);
 }
-#plugin-window .heading span {
-  max-width: 55%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--accent);
-  font-size: 13px;
-}
-#plugin-window .heading h2 svg {
-  color: var(--accent);
-  margin-right: 6px;
-  vertical-align: -3px;
-}
-.docker .heading {
-  gap: 12px;
-}
-.docker .heading h2 {
-  flex: 1;
-}
-
 #docker-body {
   display: grid;
   grid-template-columns: clamp(200px, 24vw, 285px) minmax(0, 1fr);
@@ -34,8 +14,8 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px;
+  gap: 8px;
+  padding: 10px 12px;
 }
 #docker-body aside {
   border-right: 1px solid var(--stroke);
@@ -44,7 +24,7 @@
 .docker select,
 #docker-body .btn {
   font-size: 13px;
-  height: 34px;
+  height: 30px;
   padding: 6px 10px;
   flex-shrink: 0;
 }
@@ -97,7 +77,7 @@
 #docker-status {
   overflow: auto;
   overflow-wrap: anywhere;
-  max-height: 26%;
+  max-height: 36%;
   user-select: text;
   flex: none;
 }
@@ -121,4 +101,188 @@
     13px/1.65 Consolas,
     monospace;
   padding: 14px;
+}
+#docker-meta h3 {
+  font-size: 14px;
+  min-width: 0;
+}
+#docker-meta .line {
+  gap: 9px;
+  min-height: 28px;
+}
+#docker-meta .line > :not(h3, .docker-host) {
+  flex: none;
+  white-space: nowrap;
+}
+#docker-meta .docker-host {
+  max-width: 21%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: var(--accent);
+}
+#docker-info {
+  font-size: 12px;
+  background: var(--bg);
+  padding: 6px 10px;
+  border-radius: 6px;
+  margin-top: 6px;
+}
+#docker-body #container-details {
+  font-size: 12px;
+  color: var(--muted);
+  gap: 3px;
+}
+#docker-body .icon {
+  flex: none;
+  width: 26px;
+  height: 28px;
+}
+#docker-body .line {
+  gap: 6px;
+}
+#docker-search {
+  flex-wrap: wrap;
+}
+#docker-search input {
+  min-width: 95px;
+}
+#docker-search select {
+  padding: 3px;
+  height: 30px;
+}
+#log-levels {
+  display: flex;
+  padding: 2px;
+  gap: 2px;
+  background: var(--bg);
+  border-radius: 7px;
+}
+#log-levels button {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+  gap: 4px;
+  color: var(--muted);
+  border-radius: 5px;
+}
+#log-levels button[aria-pressed='true'] {
+  background: var(--lift);
+  color: var(--text);
+  box-shadow: inset 0 -2px var(--accent);
+}
+#log-levels button:hover {
+  background: var(--hover);
+}
+#log-levels button[data-level='error'],
+#docker-log .log-error {
+  color: var(--red);
+}
+#log-levels button[data-level='warn'],
+#docker-log .log-warn {
+  color: var(--warm);
+}
+#log-levels button[data-level='info'],
+#docker-log .log-info {
+  color: var(--blue);
+}
+#log-levels button[data-level='debug'],
+#docker-log .log-debug {
+  color: var(--violet);
+}
+#log-levels button[data-count]:not([data-count=''])::after {
+  content: attr(data-count);
+  font-variant-numeric: tabular-nums;
+}
+#docker-log .log-time {
+  color: var(--muted);
+}
+#docker-log .log-error {
+  background: var(--dangerbg);
+}
+#docker-status {
+  font-size: 11px;
+}
+@media (max-width: 880px) {
+  #log-levels {
+    order: 5;
+    flex: 1 0 100%;
+  }
+  #log-levels button {
+    flex: 1;
+  }
+}
+#docker-body aside input {
+  flex: 1;
+  min-width: 0;
+}
+#docker-pick-row {
+  display: none;
+}
+#dock-stack #docker-meta .docker-host {
+  display: none;
+}
+#dock-stack #docker-body {
+  grid-template-columns: clamp(190px, 21cqw, 280px) minmax(0, 1fr);
+}
+#dock-stack #docker-body aside,
+#dock-stack #docker-body section {
+  gap: 5px;
+  padding: 6px 10px;
+}
+#dock-stack #docker-log {
+  padding: 6px 10px;
+  line-height: 1.48;
+}
+#dock-stack #containers button {
+  padding: 6px 8px;
+  gap: 1px;
+}
+#dock-stack #containers small:last-child {
+  display: none;
+}
+#dock-stack #docker-meta {
+  max-height: 47%;
+}
+#dock-stack #docker-status {
+  font-size: 10px;
+  line-height: 1.2;
+}
+#dock-stack #docker-meta h3 {
+  font-size: 13px;
+}
+#dock-stack #docker-body .btn {
+  height: 24px;
+}
+#dock-stack #docker-body #docker-meta:empty ~ #docker-log {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+@container (max-width:865px) {
+  #dock-stack #docker-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #dock-stack #docker-body aside {
+    display: none;
+  }
+  #dock-stack #docker-pick-row {
+    display: flex;
+  }
+  #dock-stack #docker-pick {
+    flex: 1;
+    min-width: 0;
+  }
+  #dock-stack #docker-meta .docker-host {
+    display: none;
+  }
+  #dock-stack #docker-body #log-levels {
+    order: 5;
+    flex: 1 0 100%;
+  }
+  #dock-stack #log-levels button {
+    flex: 1;
+    padding: 0 3px;
+  }
 }

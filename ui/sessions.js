@@ -40,6 +40,7 @@ function disconnected(pane) {
   pane.state = 'offline';
   pane.ready = false;
   pane.tunnels.clear();
+  pane.docker=null;
   clearTimeout(pane.probe);
   syncWorkspace();
   pane.term.write('\r\n\x1b[38;5;246m连接已断开\x1b[0m\r\n');

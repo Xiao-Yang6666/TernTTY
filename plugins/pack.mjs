@@ -33,6 +33,28 @@ function pack(manifest, wasm, out, key) {
     m.presentation === undefined || ['panel', 'window'].includes(m.presentation),
     'invalid presentation',
   );
+  if (m.mcp !== undefined) {
+    assert(Array.isArray(m.mcp) && m.mcp.length <= 2, 'invalid MCP tools');
+    const names = new Set(),
+      ops = new Set();
+    for (const tool of m.mcp) {
+      assert(
+        m.capability === 'docker.containers' &&
+          ['docker.list', 'docker.logs'].includes(tool.operation),
+        'invalid MCP capability',
+      );
+      assert(
+        Object.keys(tool).length === 2 &&
+          typeof tool.name === 'string' &&
+          /^[a-z][a-z0-9_]{0,23}$/.test(tool.name) &&
+          !names.has(tool.name) &&
+          !ops.has(tool.operation),
+        'invalid or duplicate MCP tool',
+      );
+      names.add(tool.name);
+      ops.add(tool.operation);
+    }
+  }
   assert(/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(m.version), 'Use major.minor.patch');
   if (m.id.startsWith('tern.'))
     assert.equal(

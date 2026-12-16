@@ -1,0 +1,178 @@
+#document-window {
+  position: fixed;
+  z-index: 24;
+  inset: 6vh 5vw;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 16px 56px #0007;
+}
+#document-window.full {
+  inset: 0;
+  border-radius: 0;
+}
+#document-window .doc-heading {
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--stroke);
+  gap: 6px;
+}
+.doc-heading strong,
+.doc-device,
+#resume-document {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.doc-heading strong {
+  max-width: 30%;
+}
+.doc-heading button {
+  flex: none;
+  height: 30px;
+  font-size: 12px;
+}
+.doc-heading svg:first-child,
+.doc-footer #doc-status:not(.danger),
+.md-link {
+  color: var(--accent);
+}
+.doc-heading .doc-device {
+  margin: 0 10px;
+  user-select: text;
+}
+.doc-footer {
+  padding: 6px 14px;
+  font-size: 12px;
+  color: var(--muted);
+  border-top: 1px solid var(--stroke);
+}
+#doc-mode,
+#doc-pos {
+  white-space: nowrap;
+}
+#resume-document {
+  position: fixed;
+  right: 16px;
+  bottom: 42px;
+  z-index: 23;
+  max-width: 280px;
+  display: block;
+  background: var(--soft);
+  color: var(--accent);
+  border: 1px solid var(--stroke);
+  border-radius: 9px;
+  padding: 8px 16px;
+  box-shadow: 0 4px 14px #0003;
+}
+#doc-source,
+#doc-render {
+  flex: 1;
+  min-height: 0;
+  background: var(--bg);
+  user-select: text;
+}
+#doc-source .cm-editor {
+  height: 100%;
+  outline: none;
+  font:
+    14px/1.65 Consolas,
+    monospace;
+}
+#doc-source .cm-scroller {
+  overflow: auto;
+  font-family: inherit;
+}
+#doc-source .cm-content {
+  caret-color: var(--accent);
+  padding: 10px 0;
+}
+#doc-source .cm-line {
+  padding: 0 12px;
+}
+#doc-source .cm-cursor {
+  border-left-color: var(--accent);
+}
+#doc-source .cm-gutters,
+#doc-source .cm-panels,
+#doc-source .cm-tooltip {
+  background: var(--panel);
+  color: var(--muted);
+  border-color: var(--stroke);
+}
+#doc-source .cm-gutterElement {
+  padding-left: 8px;
+}
+#doc-source .cm-activeLine,
+#doc-source .cm-activeLineGutter {
+  background: var(--hover);
+}
+#doc-source .cm-selectionBackground {
+  background: color-mix(in srgb, var(--blue) 30%, transparent);
+}
+#doc-source .cm-searchMatch {
+  background: var(--warmbg);
+  outline: 1px solid var(--warm);
+}
+#doc-source .cm-panel input {
+  width: auto;
+  color: var(--text);
+}
+#doc-source .cm-panel button {
+  color: var(--text);
+  background: var(--lift);
+  border-color: var(--stroke);
+}
+#doc-render {
+  overflow: auto;
+  padding: 20px max(28px, calc((100% - 850px) / 2));
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+#doc-render :is(h1, h2, h3, p, pre, table, blockquote) {
+  margin: 0 0 14px;
+}
+#doc-render h1 {
+  font-size: 26px;
+}
+#doc-render h2 {
+  font-size: 20px;
+}
+#doc-render :is(h1, h2) {
+  border-bottom: 1px solid var(--stroke);
+  padding-bottom: 6px;
+}
+#doc-render code {
+  background: var(--lift);
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: var(--accent);
+}
+#doc-render pre {
+  padding: 12px;
+  background: var(--panel);
+  border-radius: 8px;
+  overflow: auto;
+}
+#doc-render pre code {
+  padding: 0;
+  background: none;
+  color: var(--text);
+}
+#doc-render blockquote {
+  border-left: 3px solid var(--accent);
+  padding-left: 12px;
+  color: var(--muted);
+}
+#doc-render table {
+  border-collapse: collapse;
+}
+#doc-render th,
+#doc-render td {
+  padding: 5px 12px;
+  border: 1px solid var(--stroke);
+}

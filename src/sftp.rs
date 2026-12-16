@@ -13,6 +13,12 @@ use tokio::{
     time::timeout,
 };
 
+pub const TEXT_LIMIT: usize = 2 * 1024 * 1024;
+pub fn text_revision(text: &str) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD
+        .encode(ring::digest::digest(&ring::digest::SHA256, text.as_bytes()))
+}
 const BLOCK: usize = 32768;
 const FILE: u32 = 0o100000;
 const DIR: u32 = 0o040000;
@@ -333,7 +339,9 @@ impl Sftp {
                 .context("无法保存，目标文件可能已存在，请选择新名称")?;
         }
         ensure!(!result.contains(&0), "二进制文件请下载后打开");
-        Ok(json!({"content":String::from_utf8(result)?,"size":offset}))
+        Ok(
+            json!({"content":String::from_utf8(result).context("仅支持 UTF-8 文本，其他编码请下载后打开")?,"size":offset}),
+        )
     }
     pub async fn write(
         &mut self,
@@ -341,6 +349,7 @@ impl Sftp {
         local: Option<&str>,
         content: &str,
         overwrite: bool,
+        expected: Option<&str>,
         progress: impl Fn(u64),
     ) -> Result<Value> {
         let mut source = match local {
@@ -385,6 +394,17 @@ impl Sftp {
             if let Some(mode) = mode {
                 self.change("chmod", &temp, &format!("{:o}", mode & 0o777))
                     .await?;
+                // Compare just before rename. SFTP has no atomic compare-and-swap.
+                if let Some(expected) = expected {
+                    let (_, kind, _) = self.path(7, path, ATTRS).await?.attrs()?;
+                    ensure!(kind & 0o170000 == FILE, "远端文件类型已变更");
+                    let current = self.read(path, None, TEXT_LIMIT, |_| {}).await?;
+                    ensure!(
+                        text_revision(current["content"].as_str().context("读取文本失败")?)
+                            == expected,
+                        "远端内容已更改，未覆盖。请复制保留本地修改后重新打开"
+                    );
+                }
                 let mut buf = vec![];
                 string(&mut buf, b"posix-rename@openssh.com");
                 string(&mut buf, temp.as_bytes());
@@ -479,7 +499,8 @@ impl Sftp {
                     if *overwrite { FILE } else { DIR },
                 )
                 .await?;
-                self.write(path, None, content, *overwrite, |_| {}).await
+                self.write(path, None, content, *overwrite, None, |_| {})
+                    .await
             }
             Action::Mkdir { path } => {
                 self.check_components(parent(path)?, DIR).await?;

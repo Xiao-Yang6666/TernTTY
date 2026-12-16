@@ -88,11 +88,18 @@ try {
             if (args.op === 'snapshot')
               return {
                 devices: [
-                  { id: 'test', host: 'example.test', name: 'Linux', group: '', auth: 'config' },
+                  {
+                    id: 'test',
+                    host: 'example.test',
+                    name: 'Linux',
+                    group: '',
+                    auth: 'config',
+                    access: 'read',
+                  },
                 ],
                 tools,
                 folders: [],
-                version: '0.6.2',
+                version: '0.6.3',
                 queue: [],
                 prefs: {},
               };
@@ -106,7 +113,7 @@ try {
               fingerprint: 'verified',
             };
           if (cmd === 'plugin_manage') {
-            const { op, id, text, scopes } = args.changeSet;
+            const { op, id, text, scopes, mcpScopes } = args.changeSet;
             const item = tools.find((t) => t.id === id);
             const p = text ? JSON.parse(JSON.parse(text).payload).manifest : item;
             tools = tools.filter((t) => t.id !== id);
@@ -116,6 +123,7 @@ try {
                 revision: String(++seq),
                 enabled: op !== 'disable' && scopes.length > 0,
                 scopes,
+                mcpScopes,
                 official: true,
                 fingerprint: 'verified',
               });
@@ -195,6 +203,20 @@ try {
     assert.equal(await page.locator('[data-tool="tern.logs"]').count(), 0);
     await click('[data-more="tern.logs"]');
     await click('[data-remove="tern.logs"]');
+    await click('#modal [type=submit]');
+    await click('[data-page=discover]');
+    await click('[data-install="tern.docker"]');
+    assert.equal(await page.isDisabled('[name=mcpScope]'), true);
+    await click('#modal [name=scope]');
+    assert.equal(await page.isChecked('[name=mcpScope]'), false);
+    await click('[name=mcpScope]');
+    await snap('mcp-permission');
+    await click('#modal [type=submit]');
+    await click('[data-more="tern.docker"]');
+    await click('[data-permissions="tern.docker"]');
+    assert.equal(await page.isChecked('[name=mcpScope]'), true);
+    await click('#modal [name=scope]');
+    assert.equal(await page.isChecked('[name=mcpScope]'), false);
     await click('#modal [type=submit]');
     await click('[data-page=discover]');
     await click('[data-install="tern.clam"]');

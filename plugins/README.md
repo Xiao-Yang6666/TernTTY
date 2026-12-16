@@ -18,18 +18,38 @@ node plugins/pack.mjs pack plugins/overview/manifest.json plugins/target/wasm32-
 
 ## 清单和包
 
-- 参考 [overview/manifest.json](overview/manifest.json)。示例中的字段均为必填，另可声明 `presentation`，不可增加未知字段。`api` 固定为 1，`kind` 固定为 `tool`，`id` 为 `author.name`，每段最多 31 位，小写字母开头，其余可用小写字母、数字和连字符。`tern.` 前缀仅供与宿主发布公钥一致的包使用。
+- 参考 [overview/manifest.json](overview/manifest.json)。示例中的字段均为必填，另可声明 `presentation` 和 `mcp`，不可增加未知字段。`api` 固定为 1，`kind` 固定为 `tool`，`id` 为 `author.name`，每段最多 31 位，小写字母开头，其余可用小写字母、数字和连字符。`tern.` 前缀仅供与宿主发布公钥一致的包使用。
 - `version` 使用三段正式版本号，每段最多六位。`name`、`author`、`description`、`action` 分别最多 32、42、160、12 个字符。每个包只可声明一种 `capability`。数据源和目标选择器由宿主决定。
 - `.tern` 是包含 `key`、`signature` 和 `payload` 的 UTF-8 JSON。payload 是精确的 JSON 字符串，解析后含 manifest 与 Base64 编码的 wasm。使用 Ed25519 签名原始 payload 的 UTF-8 字节，公钥与签名均以标准 Base64 编码。界面指纹为原始公钥字节的 SHA-256 十六进制值。
 - 首次安装社区包前需自行向作者核对指纹。更新必须通过同一公钥签名，且版本更高。安装和更新均需要用户确认，不会继承原有设备授权。`src/release.pub` 仅含发行版公钥，构建应用、创建社区扩展都不需要发行私钥。
 
-## 侧面板与独立窗口
+## 工作区面板与独立窗口
 
-从 TernTTY 0.6.2 起，功能插件可在清单中添加 `"presentation": "window"`。用户点击左侧图标后，宿主使用独立的系统窗口展示插件结果，主终端仍可操作。参考 [Docker 清单](docker/manifest.json)。省略该字段或设置为 `"panel"` 时默认使用侧面板。容器视图需要更大空间，`docker.containers` 始终在独立窗口展示，兼容旧插件。0.6.1 及更早宿主会拒绝带新字段的包。
+普通插件可在清单中使用 `"presentation": "window"` 指定独立系统窗口，省略该字段或设置为 `"panel"` 时使用面板。自 0.6.3 起，`docker.containers` 使用终端工作区的面板，兼容声明了 `"window"` 的旧版 Docker 插件。用户可选择底部、右侧或手动悬浮。
 
 - 用户可以右键图标选择打开方式。没有明确目标时先在主窗口选择已授权设备。定时检查和提醒记录由主窗口管理。
 - 同一插件、授权版本和目标复用一个窗口。SSH 窗口绑定打开时的会话，切换标签不会换机。撤销授权或断开该会话后窗口关闭。
 - 宿主负责创建和渲染原生窗口。插件仍然只返回结构化数据，不能注入 HTML、脚本或外部网址，也无法调用任意桌面接口。
+
+## 注册 MCP 工具
+
+从 TernTTY 0.6.3 起，可以在签名清单中加入以下字段，完整示例见 [Docker 清单](docker/manifest.json)。早期宿主会拒绝含 `mcp` 字段的包。
+
+```json
+{
+  "capability": "docker.containers",
+  "mcp": [
+    { "name": "list", "operation": "docker.list" },
+    { "name": "logs", "operation": "docker.logs" }
+  ]
+}
+```
+
+- 目前仅支持上面两个只读操作，可只选一个。每个名称和操作最多出现一次。工具名须匹配 `^[a-z][a-z0-9_]{0,23}$`，宿主把 `author.name` 与方法名组合为 `plugin_author_name_方法名`。
+- `docker.list` 只接收 `device`。调用 `plugin_tern_docker_logs` 时可传 `{"device":"设备 ID","container":"api","tail":200}`。容器名或 ID 须匹配 `^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`。可选的 `tail` 是 1 到 1,000 的整数，默认 200。两种操作均拒绝额外字段。
+- 安装或更新后，用户在「管理权限」选择目标设备并单独勾选「开放 MCP」。只有启用设备 MCP 且获得两项授权的目标会出现在 `tools/list` 的 `device` 枚举中。没有可用目标时隐藏工具。修改授权后请刷新客户端的工具列表。
+- 宿主校验参数并调用内置的只读操作，沿用设备策略、审批与审计。插件无法提供命令模板或任意 Wasm 回调。日志直接返回给智能体，可能包含敏感信息和不可信文本。
+- 取消勾选、停用或卸载后，旧工具调用将被拒绝。更改连接目标或更新插件需要重新授权。插件工具和内置 `exec_command` 的权限分别管理。
 
 ## 输入与数据最小化
 

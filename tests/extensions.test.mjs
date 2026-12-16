@@ -38,7 +38,10 @@ test('alert correlation, separate devices, escalation and retention', () => {
   assert.equal(mergeHistory(first.history, 'two', 'b', items).added.length, 1);
   items[0].title = '失败后成功';
   assert.equal(mergeHistory(first.history, 'one', 'a', items).added.length, 1);
-  assert.equal(mergeHistory(first.history, 'one', 'a', [], Date.now() + 8 * 86400000).history.length, 0);
+  assert.equal(
+    mergeHistory(first.history, 'one', 'a', [], Date.now() + 8 * 86400000).history.length,
+    0,
+  );
   const many = Array.from({ length: 60 }, (_, i) => ({ ...items[0], ip: String(i) }));
   assert.equal(mergeHistory([], 'one', 'a', many).history.length, 50);
 });
@@ -73,4 +76,15 @@ test('offline catalog hashes, signatures and ABI are distributable', () => {
     const mod = new WebAssembly.Module(Buffer.from(wasm, 'base64'));
     assert.equal(WebAssembly.Module.imports(mod).length, 0);
   }
+});
+import { logRows, filterRows } from '../ui/log-lines.js';
+test('log levels, timestamps and typed filter compose', () => {
+  const rows = logRows(
+    '2026-12-16T02:19:56.416Z ERR pool\n\u001b[31mERROR api\u001b[0m\nWARN test\nWARNING\nINFO zero errors\nFATAL exception\njava.io.IOException\n{"level":"error"}\nDEBUG SQL\n',
+  );
+  assert.equal(rows[0].stamp, '2026-12-16T02:19:56.416Z ');
+  assert.equal(filterRows(rows, 'error', '').length, 5);
+  assert.equal(filterRows(rows, 'warn', '').length, 2);
+  assert.equal(filterRows(rows, 'error', 'API')[0].body, 'ERROR api');
+  assert.equal(filterRows(rows, 'all', 'SQL').length, 1);
 });

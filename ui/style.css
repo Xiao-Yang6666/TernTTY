@@ -1722,3 +1722,261 @@ input[type='checkbox'] {
     padding: 0 5px;
   }
 }
+#desk {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+#desk.dock-bottom {
+  flex-direction: column;
+}
+#dock {
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  height: 34px;
+  flex: none;
+  border-top: 1px solid var(--stroke);
+  gap: 3px;
+  position: relative;
+  color: var(--muted);
+}
+#dock .btn,
+#dock .icon {
+  height: 28px;
+  font-size: 12px;
+  padding: 0 9px;
+  border-radius: 0;
+  background: none;
+  border: 0;
+}
+#dock [aria-pressed='true'] {
+  box-shadow: inset 0 -2px var(--accent);
+  color: var(--text);
+}
+#dock .icon:hover,
+#dock .btn:hover {
+  color: var(--accent);
+}
+#dock-device {
+  font-size: 12px;
+  max-width: 30%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+#dock-grip {
+  display: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -3px;
+  height: 6px;
+  cursor: ns-resize;
+  touch-action: none;
+  z-index: 3;
+}
+.dock-bottom:has(#drawer:not([hidden])) #dock-grip {
+  display: block;
+}
+#dock-grip:hover,
+#dock-grip:active {
+  background: var(--accent);
+}
+
+#desk.dock-bottom #drawer {
+  width: 100%;
+  height: var(--dock-height, 32vh);
+  min-height: 172px;
+  max-height: 68vh;
+  border-left: none;
+  border-top: 1px solid var(--faint);
+}
+.dock-bottom #drawer > .heading {
+  display: none;
+}
+.dock-bottom .file-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--faint);
+  flex: none;
+}
+.dock-bottom .file-tools .toolbar {
+  padding: 0;
+  border: 0;
+}
+.dock-bottom .file-tools .toolbar:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.dock-bottom .file-tools .toolbar input {
+  height: 30px;
+}
+.dock-bottom .file-tools .file-search {
+  width: 22%;
+  margin: 0;
+  height: 30px;
+}
+.dock-bottom #file-count {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.dock-bottom .filelist {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  align-content: start;
+  column-gap: 12px;
+}
+.dock-bottom .filelist .file,
+.dock-bottom .file button:first-child {
+  height: 29px;
+  min-width: 0;
+}
+.dock-bottom .filelist > :not(.file) {
+  grid-column: 1/-1;
+}
+.dock-bottom #drawer .panel-bottom {
+  padding: 3px 15px;
+  font-size: 11px;
+}
+.dock-bottom .tunnel-list {
+  gap: 6px;
+  padding: 8px 16px;
+}
+.dock-bottom .tunnel-list .empty {
+  padding: 12px;
+}
+.dock-bottom #list-progress {
+  max-height: 58%;
+  overflow: auto;
+  flex: none;
+}
+#dock-stack {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: none;
+}
+#desk:not(.floating) #dock-stack {
+  width: auto !important;
+  height: auto !important;
+}
+#dock-stack #drawer {
+  flex: 1;
+}
+#desk.dock-bottom #dock-stack {
+  max-height: 74%;
+}
+#desk.dock-bottom #drawer {
+  flex: 0 1 auto;
+}
+#desk.dock-bottom #drawer:has(.docker) {
+  height: var(--dock-height, 42vh);
+}
+#desk.dock-bottom #drawer[hidden] {
+  display: none;
+}
+#desk.docked #drawer > .heading {
+  display: none;
+}
+#dock [data-dock-open],
+.dock-shortcuts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+#app:has(#dock:not([hidden])) .dock-shortcuts {
+  display: none;
+}
+#desk.right #drawer {
+  width: 100%;
+}
+#desk.right #dock-stack {
+  width: var(--dock-width, clamp(406px, 35vw, 590px)) !important;
+  max-width: 70%;
+  border-left: 1px solid var(--stroke);
+}
+#desk.right #dock-device {
+  font-size: 0;
+}
+#desk.right #dock {
+  padding: 0 4px;
+}
+#desk.right #dock .btn,
+#desk.right #dock .icon {
+  padding: 0 5px;
+}
+#desk.right #dock-grip {
+  display: block;
+  cursor: ew-resize;
+  top: 0;
+  bottom: auto;
+  height: 100vh;
+  left: -3px;
+  width: 6px;
+}
+#desk.floating #dock-stack {
+  position: fixed;
+  left: 15vw;
+  top: 32vh;
+  width: min(78vw, 1060px);
+  height: 50vh;
+  min-width: min(600px, 98vw);
+  min-height: 230px;
+  max-width: 98vw;
+  max-height: 88vh;
+  resize: both;
+  overflow: hidden;
+  z-index: 15;
+  border: 1px solid var(--stroke);
+  border-radius: 11px;
+  box-shadow: 0 12px 42px #0005;
+  background: var(--panel);
+}
+#desk.floating #dock {
+  cursor: move;
+  touch-action: none;
+}
+#desk.floating #dock-grip,
+#desk.maximized #dock-grip {
+  display: none;
+}
+#desk.maximized #dock-stack {
+  position: fixed;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 0;
+  resize: none;
+  z-index: 16;
+  background: var(--panel);
+}
+#desk:is(.floating, .maximized) #drawer {
+  flex: 1;
+  max-height: none;
+  min-height: 0;
+}
+#desk.docked #dock {
+  border-top: 1px solid var(--stroke);
+}
+#desk.docked #dock button.icon {
+  width: 28px;
+  padding: 0;
+}
+#dock [data-act='add-tunnel'] {
+  margin-left: 2px;
+}
+#desk.docked #drawer:has(.docker) {
+  container-type: inline-size;
+}
+#dock-stack .docker {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}

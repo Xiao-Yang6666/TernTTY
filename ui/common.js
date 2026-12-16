@@ -4,6 +4,11 @@ import {
   Boxes,
   ChartColumn,
   PanelRightOpen,
+  PanelBottomOpen,
+  Maximize2,
+  Minimize2,
+  PanelsTopLeft,
+  Minus,
   ExternalLink,
   Puzzle,
   ScanLine,
@@ -72,6 +77,11 @@ const icons = {
   Boxes,
   ChartColumn,
   PanelRightOpen,
+  PanelBottomOpen,
+  Maximize2,
+  Minimize2,
+  PanelsTopLeft,
+  Minus,
   ExternalLink,
   Puzzle,
   ScanLine,
@@ -207,22 +217,62 @@ export function dialog(title, body, confirm, submit, wide = false) {
   if (!modal.open) modal.showModal();
   $('[autofocus]', modal)?.focus();
 }
+export function updateDock() {
+  const dock = $('#dock'),
+    desk = $('#desk');
+  const open = ['files', 'tunnels', 'docker'].includes(app.drawer);
+  const remote = app.page === 'term' && app.current?.active?.dev;
+  const bar = remote && (open || (!app.drawer && !app.prefs.dockRight));
+  if (!open) desk.classList.remove('floating', 'maximized');
+  dock.hidden = !bar;
+  desk.classList.toggle(
+    'dock-bottom',
+    !!bar &&
+      (!app.prefs.dockRight ||
+        desk.classList.contains('floating') ||
+        desk.classList.contains('maximized')),
+  );
+  desk.classList.toggle('right', !!bar && !desk.classList.contains('dock-bottom'));
+  desk.classList.toggle('docked', !!bar && open);
+  for (const b of $$('#dock [data-act],#instruments [data-act]')) {
+    if (['files', 'tunnels', 'docker'].includes(b.dataset.act))
+      b.setAttribute('aria-pressed', String(app.drawer === b.dataset.act));
+  }
+  for (const b of $$('[data-dock-open]', dock)) b.hidden = !open;
+  for (const [act, cls, off, on] of [
+    ['float-dock', 'floating', '悬浮面板', '停靠面板'],
+    ['max-dock', 'maximized', '最大化面板', '还原面板'],
+  ]) {
+    const b = $('[data-act=' + act + ']', dock);
+    if (!b) continue;
+    const pressed = desk.classList.contains(cls);
+    b.setAttribute('aria-pressed', String(pressed));
+    b.title = pressed ? on : off;
+    b.setAttribute('aria-label', b.title);
+    if (act === 'max-dock') b.innerHTML = icon(pressed ? 'Minimize2' : 'Maximize2');
+  }
+  const rail = $('#plugin-rail');
+  for (const b of $$('[data-tool]', rail)) {
+    if (app.tools?.some((t) => t.id === b.dataset.tool && t.capability === 'docker.containers'))
+      b.setAttribute(
+        'aria-pressed',
+        String(app.drawer === 'docker' && app.dockerTool === b.dataset.tool),
+      );
+  }
+}
 export function panel(title, body) {
   app.cancelPanel?.();
   app.cancelPanel = null;
   const el = $('#drawer');
   el.hidden = false;
-  $('[data-act=files]', $('#instruments'))?.setAttribute(
-    'aria-pressed',
-    String(app.drawer === 'files'),
-  );
+  updateDock();
   el.innerHTML = `<div class="heading"><h2>${esc(title)}</h2>${btn('close-panel', 'X', '收起')}</div>${body}`;
 }
 export function closePanel() {
   app.cancelPanel?.();
   app.cancelPanel = null;
-  $('[data-act=files]', $('#instruments'))?.setAttribute('aria-pressed', 'false');
   app.drawer = '';
+  updateDock();
   $('#drawer').hidden = true;
   $('#drawer').innerHTML = '';
 }

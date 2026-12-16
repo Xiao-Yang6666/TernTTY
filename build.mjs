@@ -67,3 +67,13 @@ await build({
   minify: true,
   target: ['chrome110', 'safari16'],
 });
+// Only load the editor and language grammars when a document is opened.
+await build({
+  entryPoints: ['ui/editor.js'],
+  outfile: 'dist/editor.js',
+  bundle: true,
+  minify: true,
+  format: 'iife',
+  globalName: 'TernEditor',
+  target: ['chrome110', 'safari16'],
+});

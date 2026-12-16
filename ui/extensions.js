@@ -76,7 +76,7 @@ export async function importPack(themeOnly = false) {
   if (themeOnly && pack.kind !== 'theme') throw Error('请在设置的插件页导入功能插件或组件');
   install(pack);
 }
-async function change(p, op, scopes = []) {
+async function change(p, op, scopes = [], mcpScopes = []) {
   const old = findTool(p.id);
   app.tools = await invoke('plugin_manage', {
     changeSet: {
@@ -85,6 +85,7 @@ async function change(p, op, scopes = []) {
       revision: old?.revision ?? null,
       text: op === 'install' ? p.text : null,
       scopes,
+      mcpScopes,
     },
   });
   resetTools();
@@ -101,6 +102,13 @@ function permission(p, installing) {
   const allowed = (!installing && old?.scopes) || [];
   const scope = (id, name) =>
     `<label class="check"><input type="checkbox" name="scope" value="${esc(id)}" ${allowed.includes(id) ? 'checked' : ''}>${esc(name)}</label>`;
+  const exposes = p.mcp?.length > 0;
+  const mcpNames = (p.mcp || []).map((t) => 'plugin_' + p.id.replace('.', '_') + '_' + t.name);
+  const targetRow = (d) => {
+    const available = ['read', 'write', 'all'].includes(d.access);
+    return `<div class="plugin-device">${scope(d.id, d.name + ' · ' + d.host)}
+     ${exposes ? `<label class="check" title="${available ? '先勾选左侧设备，再允许智能体调用' : '请先在设备权限中开启 MCP'}"><input type="checkbox" name="mcpScope" value="${esc(d.id)}" ${available ? '' : 'data-off'} ${available && !installing && old?.mcpScopes?.includes(d.id) ? 'checked' : ''}>${available ? '开放 MCP' : 'MCP 已关闭'}</label>` : ''}</div>`;
+  };
   const title = installing ? (old ? '更新插件' : '安装插件') : '管理权限';
   dialog(
     title,
@@ -113,19 +121,35 @@ function permission(p, installing) {
      ? '<input type="hidden" name="scope" value="window">'
      : `<div><strong>授权目标</strong><div class="plugin-scope">
  ${p.capability === 'events.read' ? (app.platform === 'macos' ? '' : scope('local', app.platform === 'linux' ? '本机 · Linux' : '本机 · Windows')) : ''}
- ${app.devices.map((d) => scope(d.id, d.name + ' · ' + d.host)).join('') || '<small>尚未添加 SSH 设备</small>'}</div>
+ ${app.devices.map(targetRow).join('') || '<small>尚未添加 SSH 设备</small>'}</div>
+ ${exposes ? `<div class="mcp-notice"><strong>智能体工具 · 只读</strong><p>${mcpNames.map(esc).join(' · ')}</p><small>默认仅桌面使用。开放后，接入 MCP 的智能体可按设备策略查询容器和日志。日志可能含敏感信息。独立工具授权不会更改内置命令权限。</small></div>` : ''}
  <small>不勾选则保持停用。更改授权或更新会停止已有的定时任务。</small></div>`
  }
  ${p.official ? '' : '<p class="danger">社区签名只验证包与密钥对应，首次安装请通过可信渠道核对指纹。</p>'}
  <details class="plugin-details"><summary>发布密钥指纹 · SHA-256</summary><code>${esc(p.fingerprint)}</code></details>`,
     installing ? (old ? '确认更新' : '确认安装') : '保存授权',
     async (form) => {
-      await change(p, installing ? 'install' : 'enable', form.getAll('scope'));
+      await change(
+        p,
+        installing ? 'install' : 'enable',
+        form.getAll('scope'),
+        form.getAll('mcpScope'),
+      );
       toast(
         findTool(p.id)?.enabled ? '插件已启用，可从左侧插件栏打开' : '插件已停用，可在已安装中授权',
       );
     },
   );
+  for (const row of $$('#modal .plugin-device')) {
+    const scope = $('[name=scope]', row),
+      mcp = $('[name=mcpScope]', row);
+    if (!mcp) continue;
+    scope.onchange = () => {
+      mcp.disabled = !scope.checked || mcp.hasAttribute('data-off');
+      if (mcp.disabled) mcp.checked = false;
+    };
+    scope.onchange();
+  }
 }
 function install(p) {
   const old = findTool(p.id) || findData(p.id);
@@ -211,7 +235,7 @@ function row(p, discover) {
     `<button class="btn ${extra}" data-${action}="${p.id}" ${disabled ? 'disabled' : ''}>${label}</button>`;
   return `<div class="plugin-row"><div class="plugin-icon" ${theme ? `style="background:${p.ui.panel};color:${p.ui.accent}"` : ''}>${icon(glyph, 19)}</div>
  <div class="plugin-copy"><strong>${esc(p.name)}</strong>${!discover && tool && !p.broken ? `<span class="plugin-state ${enabled ? 'live' : ''}">${enabled ? '已启用' : '已停用'}</span>` : ''}
- <small>${meta}</small>${p.description ? `<small>${esc(p.description)}</small>` : ''}
+ <small>${meta}${p.mcp?.length ? (discover ? ' · 可选 MCP 工具' : ' · MCP ' + (p.mcpScopes?.filter((id) => app.devices.some((d) => d.id === id && d.access !== 'off')).length || 0) + ' 台') : ''}</small>${p.description ? `<small>${esc(p.description)}</small>` : ''}
  ${
    theme
      ? `<div class="plugin-swatch">${p.terminal.ansi
@@ -285,7 +309,10 @@ function drawList() {
       run(() =>
         ({
           install: () => install(pack),
-          open: () => toolsPanel(id),
+          open: () => {
+            closeExtensions();
+            return toolsPanel(id);
+          },
           more: () =>
             actionMenu(el, [
               update && ['update', '更新到 v' + update.version, 'Download', () => install(update)],
@@ -353,10 +380,49 @@ function browse() {
     },
   );
 }
+export function closeExtensions(focus = true) {
+  const box = $('#extension-float');
+  if (!box) return;
+  box.remove();
+  $('#plugin-rail [data-act=plugins]')?.setAttribute('aria-expanded', 'false');
+  if (focus && app.page === 'term') app.current?.active?.term.focus();
+}
+export function toggleExtensions() {
+  if ($('#extension-float')) return closeExtensions();
+  if (app.page === 'security' && app.security === 'extensions') {
+    $('#plugin-filter')?.focus();
+    return;
+  }
+  // A hidden settings page from a previous tab may still own the list.
+  $('#home #extensions')?.remove();
+  const box = document.createElement('section');
+  box.id = 'extension-float';
+  box.setAttribute('aria-label', '插件中心');
+  document.body.append(box);
+  $('#plugin-rail [data-act=plugins]')?.setAttribute('aria-expanded', 'true');
+  page = tools().length || installed().length ? 'installed' : 'discover';
+  query = '';
+  extensionsPage();
+}
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (
+      !$('#extension-float') ||
+      e.target.closest('#extension-float,#modal,.action-menu,[data-act=plugins]')
+    )
+      return;
+    closeExtensions(false);
+  },
+  true,
+);
 export function extensionsPage() {
   page ??= tools().length || installed().length ? 'installed' : 'discover';
-  $('#security-content').innerHTML = `<div id="extensions">
- <div class="line"><h3>插件中心</h3><button class="btn push" id="add-pack">${icon('Upload', 15)}从文件安装</button></div>
+  const popup = $('#extension-float');
+  const host = popup || $('#security-content');
+  if (!host) return;
+  host.innerHTML = `<div id="extensions">
+ <div class="line"><h3>插件中心</h3><button class="btn push" id="add-pack">${icon('Upload', 15)}从文件安装</button>${popup ? `<button class="icon" id="close-extensions" title="收起插件中心" aria-label="收起插件中心">${icon('X')}</button>` : ''}</div>
  <div class="plugin-tabs">${Object.entries({
    discover: '发现',
    installed: '已安装',
@@ -371,7 +437,7 @@ export function extensionsPage() {
      ? `<section class="plugin-help"><h3>贡献插件</h3>
  <p>主题与组件使用 JSON，功能插件使用签名的 WebAssembly 包。示例和完整构建步骤见源码包的 plugins 目录。</p>
  <strong>01　制作外观包</strong><p>在外观页导出配色，修改 ID 和色值，从文件导入预览。状态栏组件可参考 extensions/utc.json。</p>
- <strong>02　开发功能插件</strong><p>复制 plugins/overview 示例，用 Rust SDK 接收结构化数据并返回视图。支持会话数量、日志事件、容器概览和 ClamAV 检查。清单填写 presentation 为 window 可默认独立打开。</p>
+ <strong>02　开发功能插件</strong><p>复制 plugins/overview 示例，用 Rust SDK 接收结构化数据并返回视图。支持会话数量、日志事件、容器概览和 ClamAV 检查。清单填写 presentation 为 window 可默认独立打开。可通过 mcp 字段注册只读容器工具，需用户逐台授权。</p>
  <strong>03　分发与更新</strong><p>使用 pack.mjs 签名并生成索引。可分享单个文件或公开 GitHub 仓库地址。升级需要相同签名密钥和更高的版本号。</p>
  <strong>运行记录</strong><p>在设置的操作记录中查看插件执行与权限变更。运行失败的具体原因显示在插件面板。</p></section>`
      : `<div class="line"><input id="plugin-filter" placeholder="搜索插件、主题和组件" aria-label="搜索插件" value="${esc(query)}">${page === 'discover' ? `<button class="btn" id="plugin-source">${icon('FolderOpen', 15)}插件源</button><button class="icon" id="plugin-refresh" title="刷新目录" aria-label="刷新目录">${icon('RefreshCw')}</button>` : ''}</div>
@@ -408,6 +474,7 @@ export function extensionsPage() {
           throw Error('目录中未找到插件，请从可信来源手动导入');
         });
   }
+  if (popup) $('#close-extensions').onclick = () => closeExtensions();
   $('#add-pack').onclick = () => run(() => importPack());
   for (const el of $$('#extensions [data-page]'))
     el.onclick = () => {

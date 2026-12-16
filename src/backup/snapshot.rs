@@ -51,6 +51,7 @@ fn preferences(input: &Value) -> Result<Value> {
         "completion",
         "metrics",
         "autoFiles",
+        "dockRight",
         "restore",
         "widgets",
         "shell",

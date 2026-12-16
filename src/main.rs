@@ -315,6 +315,7 @@ async fn close_session(
 #[serde(default)]
 struct FileRequest {
     ticket: String,
+    expected: Option<String>,
     device: String,
     op: String,
     path: String,
@@ -345,6 +346,7 @@ async fn files(
             op,
             path,
             content,
+            expected,
             local,
             to,
             ..
@@ -384,14 +386,42 @@ async fn files(
                 Ok(json!({"path":resolved,"count":count}))
             }
             "read" | "download" => {
-                client
-                    .read(&path, local.as_deref(), 2 * 1024 * 1024, update)
-                    .await
+                let mut data = client
+                    .read(&path, local.as_deref(), sftp::TEXT_LIMIT, update)
+                    .await?;
+                if op == "read" {
+                    data["revision"] = json!(sftp::text_revision(
+                        data["content"].as_str().context("读取文本失败")?
+                    ));
+                }
+                Ok(data)
             }
             "write" | "upload" | "create" => {
-                client
-                    .write(&path, local.as_deref(), &content, op == "write", update)
-                    .await
+                let guard = if op == "write" {
+                    ensure!(
+                        local.is_none()
+                            && content.len() <= sftp::TEXT_LIMIT
+                            && !content.contains('\0'),
+                        "仅能保存 2 MiB 以内的 UTF-8 文本"
+                    );
+                    Some(expected.as_deref().context("缺少文件版本，请重新打开")?)
+                } else {
+                    None
+                };
+                let mut data = client
+                    .write(
+                        &path,
+                        local.as_deref(),
+                        &content,
+                        op == "write",
+                        guard,
+                        update,
+                    )
+                    .await?;
+                if guard.is_some() {
+                    data["revision"] = json!(sftp::text_revision(&content));
+                }
+                Ok(data)
             }
             _ => client.change(&op, &path, &to).await,
         };
