@@ -8,7 +8,10 @@ if(!$nsis){throw 'Install NSIS 3 first'}
 $pkg=Join-Path $root "release\TernTTY-$version-Windows-x64-Portable.zip"
 $src=Join-Path $root "release\TernTTY-$version-source.zip"
 if (!(Test-Path 'target/release/WebView2Loader.dll')) {
-    $dll = Get-ChildItem -Path 'target/release/build/webview2-com-sys-*/out/x64/WebView2Loader.dll' -File | Select-Object -First 1
+    # Cargo uses either crate-hash/out or crate/hash/out. Select the x64 loader only.
+    $dll = Get-ChildItem -LiteralPath 'target/release/build' -Recurse -File -Filter 'WebView2Loader.dll' |
+        Where-Object { $_.FullName.Replace('\','/') -match '/webview2-com-sys[-/][a-f0-9]+/out/x64/WebView2Loader\.dll$' } |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (!$dll) { throw 'WebView2Loader.dll was not found in the Cargo build output' }
     Copy-Item -LiteralPath $dll.FullName -Destination 'target/release/WebView2Loader.dll'
 }

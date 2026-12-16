@@ -1,7 +1,9 @@
 use crate::{ssh, store::Device};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{process::Stdio, time::Duration};
+#[cfg(any(windows, target_os = "linux"))]
+use std::process::Stdio;
+use std::time::Duration;
 
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
