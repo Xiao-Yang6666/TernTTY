@@ -1,9 +1,10 @@
 Unicode true
 !include MUI2.nsh
 !include LogicLib.nsh
+!include FileFunc.nsh
 Name "TernTTY"
 !ifndef VERSION
-!define VERSION "0.6.4"
+!define VERSION "0.6.5"
 !endif
 !ifdef LAYOUT_TEST
 !define UNKEY "Software\TernTTY\InstallerLayoutTest"
@@ -182,6 +183,11 @@ Section
  WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
  WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
  WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
+ ${GetParameters} $0
+ ClearErrors
+ ${GetOptions} $0 "/UPDATE" $1
+ IfErrors +2
+ Exec '"$INSTDIR\TernTTY.exe"'
  !endif
 SectionEnd
 Section "Uninstall"

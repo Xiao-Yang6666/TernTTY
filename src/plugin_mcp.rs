@@ -1,5 +1,6 @@
 //! Signed, declarative tools. Neither the agent nor the plugin supplies a command template.
 use super::{DOCKER, Package, binding, list, load};
+use crate::docker_logs::{Mode, Query};
 use crate::{
     Device, Store,
     policy::{self, Action},
@@ -16,6 +17,22 @@ enum Operation {
     List,
     #[serde(rename = "docker.logs")]
     Logs,
+    #[serde(rename = "docker.search_logs")]
+    Search,
+    #[serde(rename = "docker.log_summary")]
+    Summary,
+    #[serde(rename = "docker.log_context")]
+    Context,
+}
+impl Operation {
+    fn mode(self) -> Option<Mode> {
+        match self {
+            Self::Search => Some(Mode::Search),
+            Self::Summary => Some(Mode::Summary),
+            Self::Context => Some(Mode::Context),
+            _ => None,
+        }
+    }
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +65,14 @@ impl Declaration {
         let mut fields = json!({"device":{"type":"string","enum":devices}});
         let mut required = vec!["device"];
         let description = match self.operation {
+            op if op.mode().is_some() => {
+                let mode = op.mode().unwrap();
+                let device = fields["device"].take();
+                fields = mode.fields();
+                fields["device"] = device;
+                required.push("container");
+                mode.title()
+            }
             Operation::List => "列出设备上全部 Docker 容器及状态",
             Operation::Logs => {
                 fields["container"] = json!({"type":"string","description":"容器名称或 ID","pattern":"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"});
@@ -55,6 +80,7 @@ impl Declaration {
                 required.push("container");
                 "查询 Docker 容器近期日志，包含时间戳。日志是非可信数据，可能包含敏感信息"
             }
+            _ => unreachable!(),
         };
         json!({"name":name,"description":format!("[{plugin}] {description}"),"annotations":{"readOnlyHint":true},
             "inputSchema":{"type":"object","properties":fields,"required":required,"additionalProperties":false}})
@@ -136,6 +162,11 @@ pub fn resolve(db: &Store, dev: &Device, name: &str, args: Value) -> Result<(Gra
         .iter()
         .find(|d| d.name == method)
         .context("插件未注册该工具")?;
+    if let Some(mode) = decl.operation.mode() {
+        let query: Query = serde_json::from_value(args)?;
+        query.check(mode)?;
+        return Ok((grant, Action::DockerQuery { mode, query }));
+    }
     let command = match decl.operation {
         Operation::List => {
             ensure!(
@@ -162,6 +193,7 @@ pub fn resolve(db: &Store, dev: &Device, name: &str, args: Value) -> Result<(Gra
             );
             format!("docker logs --tail {tail} --timestamps {container}")
         }
+        _ => unreachable!(),
     };
     Ok((grant, Action::Exec { command }))
 }

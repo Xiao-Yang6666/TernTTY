@@ -9,7 +9,7 @@
     <img alt="Rust and Tauri" src="https://img.shields.io/badge/Rust-Tauri_2-303743?style=flat-square&logo=rust">
   </p>
   <p>简体中文 · <a href="README.en.md">English</a></p>
-  <p><a href="https://github.com/Xiao-Yang6666/TernTTY/releases/latest">下载安装</a>　·　<a href="docs/guide.md">使用指南</a>　·　<a href="plugins/README.md">插件 SDK</a>　·　<a href="CONTRIBUTING.md">参与贡献</a></p>
+  <p><a href="https://github.com/Xiao-Yang6666/TernTTY/releases/latest">下载安装</a>　·　<a href="docs/guide.md">使用指南</a>　·　<a href="https://github.com/Xiao-Yang6666/TernTTY-Plugins/blob/main/plugins/README.md">插件 SDK</a>　·　<a href="CONTRIBUTING.md">参与贡献</a></p>
 </div>
 
 **燕鸥终端**把 SSH、SFTP、隧道和 Linux 主机指标放在同一个工作区。连接设备后，你可以一边查看终端输出，一边打开远程文件。智能体通过本机 MCP 服务访问你明确开放的设备，每台机器都能单独设置权限。
@@ -61,7 +61,8 @@
 - **加密备份**　通过系统身份验证后，可手动或定时保存到本地、WebDAV、OneDrive、Google Drive、GitHub 和 Gitee。云盘登录需要配置桌面 OAuth 应用。公开仓库需再次确认，定时任务只写入私有仓库。
 - **增量恢复**　两边新增的设备都会保留，冲突时才需要选择。备份包含设备配置、分组、偏好、常用命令和插件清单。登录密码、私钥内容与 MCP 令牌留在原机。
 - **工作区**　文件、隧道与 Docker 入口常驻 SSH 终端下方，面板可移至右侧、悬浮或最大化。直接编辑 YAML 等远程文本，预览 Markdown，按级别和关键词筛选容器日志。
-- **主题与插件**　六套内置配色，按需安装 Docker 容器、日志检测、ClamAV 文件检查和会话概览。插件中心悬浮打开。Docker 1.1.0 可按设备单独开放容器列表和日志 MCP 工具，默认关闭。恢复备份时只读取插件清单，安装和授权由你确认。
+- **版本更新**　状态栏提示新版本，在「设置 → 通用」检查并下载。Windows 安装版支持确认后重启升级。插件中心列出当前版本、可升级版本和更新按钮。
+- **主题与插件**　六套内置配色，按需安装 Docker 容器、日志检测、ClamAV 文件检查和会话概览。插件中心悬浮打开。Docker 1.2.0 可按设备单独开放容器列表、日志搜索、统计和上下文 MCP 工具，默认关闭。恢复备份时只读取插件清单，安装和授权由你确认。
 
 ## 从源码运行
 
@@ -74,6 +75,6 @@ npm ci
 npm run dev
 ```
 
-想贡献一个配色、状态栏组件或插件？从[外观扩展格式](extensions/README.md)、[Rust 插件示例](plugins/overview)和[贡献指南](CONTRIBUTING.md)开始。
+想贡献一个配色、状态栏组件或插件？从[外观扩展格式](extensions/README.md)、[Rust 插件示例](https://github.com/Xiao-Yang6666/TernTTY-Plugins/tree/main/plugins/overview)和[贡献指南](CONTRIBUTING.md)开始。
 
 [版本记录](CHANGELOG.md) · [安全反馈](SECURITY.md) · [Apache-2.0](LICENSE)

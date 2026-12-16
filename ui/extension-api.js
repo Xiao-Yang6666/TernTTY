@@ -49,14 +49,23 @@ export function validatePack(pack, builtin = false) {
       !/[<>\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(pack.name),
     '扩展名应为 1 至 32 个可见字符',
   );
+  const fields = [...common];
+  if (Object.hasOwn(pack, 'version')) {
+    check(
+      typeof pack.version === 'string' &&
+        /^(0|[1-9]\d{0,5})(\.(0|[1-9]\d{0,5})){2}$/.test(pack.version),
+      '扩展版本号无效',
+    );
+    fields.push('version');
+  }
   if (pack.kind === 'widget') {
-    shape(pack, [...common, 'widget']);
+    shape(pack, [...fields, 'widget']);
     check(
       typeof pack.widget === 'string' && Object.hasOwn(widgets, pack.widget),
       '该状态栏组件尚未支持',
     );
   } else {
-    shape(pack, [...common, 'mode', 'ui', 'terminal']);
+    shape(pack, [...fields, 'mode', 'ui', 'terminal']);
     check(['dark', 'light'].includes(pack.mode), '缺少明暗模式');
     const { ui, terminal: t } = pack;
     shape(ui, UI);

@@ -27,6 +27,8 @@ test('reject code, reserved ids, low contrast, invalid colors and oversized inpu
   ]) {
     assert.throws(() => validatePack({ ...theme, ...change }));
   }
+  assert.equal(validatePack({ ...theme, version: '2.0.0' }).version, '2.0.0');
+  assert.throws(() => validatePack({ ...theme, version: '<script>' }));
   assert.throws(() => parsePack(' '.repeat(32769)));
   assert.deepEqual(restorePacks([{}, null, theme, theme]), [theme]);
 });
@@ -72,7 +74,14 @@ test('offline catalog hashes, signatures and ABI are distributable', () => {
     });
     assert(verify(null, Buffer.from(payload), signer, Buffer.from(signature, 'base64')));
     const { manifest, wasm } = JSON.parse(payload);
-    assert.deepEqual(manifest, JSON.parse(load('plugins/' + file.slice(0, -5) + '/manifest.json')));
+    const entry = index.entries.find((item) => item.file === file);
+    assert.equal(entry.id, manifest.id);
+    assert.equal(entry.version, manifest.version);
+    if (file === 'docker.tern')
+      assert.deepEqual(
+        manifest.mcp.map((m) => m.name),
+        ['list', 'logs', 'search_logs', 'log_summary', 'log_context'],
+      );
     const mod = new WebAssembly.Module(Buffer.from(wasm, 'base64'));
     assert.equal(WebAssembly.Module.imports(mod).length, 0);
   }

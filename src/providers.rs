@@ -23,10 +23,26 @@ async fn bounded(mut input: impl AsyncRead + Unpin, limit: usize) -> Result<Stri
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 pub(crate) async fn run(cmd: std::process::Command, seconds: u64) -> Result<(String, String, i32)> {
+    run_input(cmd, seconds, None).await
+}
+pub(crate) async fn run_input(
+    mut cmd: std::process::Command,
+    seconds: u64,
+    input: Option<Vec<u8>>,
+) -> Result<(String, String, i32)> {
+    if input.is_some() {
+        cmd.stdin(std::process::Stdio::piped());
+    }
     let mut child = ssh::spawn(cmd)?;
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
     timeout(Duration::from_secs(seconds), async {
+        if let Some(input) = input {
+            use tokio::io::AsyncWriteExt;
+            let mut stdin = child.stdin.take().context("缺少 SSH 输入流")?;
+            stdin.write_all(&input).await?;
+            stdin.shutdown().await?;
+        }
         let (out, err, status) =
             tokio::try_join!(bounded(out, 2 * 1024 * 1024), bounded(err, 32768), async {
                 Ok::<_, anyhow::Error>(child.wait().await?)

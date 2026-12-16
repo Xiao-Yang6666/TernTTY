@@ -71,11 +71,14 @@ try {
     const docker = {
       kind: 'tool',
       official: true,
-      version: '1.1.0',
+      version: '1.2.0',
       action: '打开容器',
       mcp: [
         { name: 'list', operation: 'docker.list' },
         { name: 'logs', operation: 'docker.logs' },
+        { name: 'search_logs', operation: 'docker.search_logs' },
+        { name: 'log_summary', operation: 'docker.log_summary' },
+        { name: 'log_context', operation: 'docker.log_context' },
       ],
       id: 'tern.docker',
       capability: 'docker.containers',
@@ -109,7 +112,7 @@ try {
               recent,
               enabled: true,
               folders: [],
-              version: '0.6.4',
+              version: '0.6.5',
               prefs: { font: 16, typeface: 'Consolas' },
               tools: [
                 docker,
@@ -184,6 +187,44 @@ try {
             return { headline: '2 个在线会话', rows: [['在线比例', '100%']] };
           const d = args.request.docker;
           window.operations.push(d.op);
+          if (d.op === 'analyze') {
+            window.logRequest = d;
+            const stats = d.mode === 'summary';
+            return {
+              scanned: 10000,
+              matched: 12,
+              since: d.query.since,
+              counts: { ERROR: 12 },
+              scanLimited: true,
+              resultLimited: !stats,
+              truncated: true,
+              exceptions: [{ name: 'TimeoutException', count: 8 }],
+              repeated: [{ message: 'ERROR <script>timeout</script>', count: 6 }],
+              rows: stats
+                ? []
+                : [
+                    ...(d.query.context
+                      ? [{ line: 9739, level: 'INFO', hit: false, text: 'Starting request' }]
+                      : []),
+                    {
+                      line: 9740,
+                      level: 'ERROR',
+                      hit: true,
+                      text: 'ERROR TimeoutException <script>timeout</script>',
+                    },
+                    ...(d.query.context
+                      ? [
+                          {
+                            line: 9741,
+                            level: 'OTHER',
+                            hit: false,
+                            text: '    at example.Client.request(Client.java:42)',
+                          },
+                        ]
+                      : []),
+                  ],
+            };
+          }
           if (d.op === 'list')
             return {
               summary: { headline: '2 个容器 · 1 个运行中', rows: [] },
@@ -337,6 +378,26 @@ try {
   await page.fill('#log-search', 'error');
   assert.equal(await page.innerText('#docker-log'), 'ERROR <script>text</script>');
   assert.equal(await page.locator('#docker-log script').count(), 0);
+  await click('#log-analysis');
+  await page.locator('#docker-status.partial').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.logRequest.query.levels), ['ERROR', 'FATAL']);
+  assert.equal(await page.evaluate(() => window.logRequest.query.keyword), 'error');
+  await page.selectOption('#log-since', '15m');
+  await page.selectOption('#log-context', '10');
+  await page.locator('#docker-log').getByText('Client.java', { exact: false }).waitFor();
+  assert.equal(await page.evaluate(() => window.logRequest.mode), 'context');
+  assert.equal(await page.evaluate(() => window.logRequest.query.since), '15m');
+  await snap('log-context');
+  await click('#log-stats');
+  await page.locator('#docker-log').filter({ hasText: '重复错误' }).waitFor();
+  assert.equal(await page.evaluate(() => window.logRequest.mode), 'summary');
+  assert.equal(await page.locator('#docker-log script').count(), 0);
+  await snap('log-summary');
+  await page.fill('#log-search', 'timeout');
+  await page.keyboard.press('Enter');
+  await page.locator('#docker-log').getByText('Client.java', { exact: false }).waitFor();
+  await click('#log-analysis');
+  await page.fill('#log-search', 'error');
   const grip = await page.locator('#dock-grip').boundingBox();
   const height = await page.locator('#drawer').evaluate((el) => el.offsetHeight);
   await page.mouse.move(grip.x + 25, grip.y + 2);

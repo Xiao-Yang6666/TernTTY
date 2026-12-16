@@ -276,6 +276,10 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
     }
     let run = async {
         match &action {
+            Action::DockerQuery { mode, query } => {
+                ensure!(grant.is_some(), "缺少插件授权");
+                query.run(*mode, &dev, &secret).await
+            }
             Action::Exec { command } => ssh::exec(&dev, &secret, command).await,
             _ => {
                 let mut client = Sftp::connect(&dev, &secret).await?;
@@ -432,6 +436,49 @@ mod tests {
     use super::*;
     use crate::store::{Device, Mode};
     #[tokio::test]
+    #[ignore = "需要授权测试主机 SSH_AS_TEST_HOST 和测试容器 TERN_TEST_CONTAINER"]
+    async fn remote_docker_analysis() -> Result<()> {
+        let db = Store::open(std::path::Path::new(":memory:"))?;
+        let host = std::env::var("SSH_AS_TEST_HOST")?;
+        let container = std::env::var("TERN_TEST_CONTAINER")?;
+        let dev = db.save(
+            Device {
+                name: host.clone(),
+                host,
+                access: Access::Read,
+                allow: vec![policy::LOGS.into()],
+                ..Default::default()
+            },
+            None,
+        )?;
+        mcp_tools::install_for_test(&db, &dev.id, true)?;
+        let mut backend = Backend::new(db)?;
+        backend.enabled = true;
+        let hub = Arc::new(Mutex::new(backend));
+        for method in ["search_logs", "log_context", "log_summary"] {
+            let name = format!("plugin_tern_docker_{method}");
+            let result=call(&hub,&json!({"name":name,"arguments":{"device":dev.id,"container":container,"since":"1h","tail":1000}}),0).await?;
+            let scanned = result["scanned"].as_u64().context("缺少行数")?;
+            ensure!(
+                scanned <= 1000 && result["matched"] == scanned,
+                "扫描结果异常"
+            );
+            if method == "log_summary" {
+                ensure!(
+                    result["exceptions"].is_array() && result["repeated"].is_array(),
+                    "未返回统计"
+                );
+            } else if scanned > 0 {
+                ensure!(
+                    !result["rows"].as_array().unwrap().is_empty(),
+                    "未返回匹配行"
+                );
+            }
+            println!("{name} scanned={scanned} truncated={}", result["truncated"]);
+        }
+        Ok(())
+    }
+    #[tokio::test]
     async fn plugin_discovery_approval_and_revocation() -> Result<()> {
         let db = Store::open(std::path::Path::new(":memory:"))?;
         let device = |host: &str, access| {
@@ -468,19 +515,50 @@ mod tests {
             panic!()
         };
         assert_eq!(command, "docker logs --tail 200 --timestamps api");
+        for method in ["search_logs", "log_context", "log_summary"] {
+            let tool = format!("plugin_tern_docker_{method}");
+            let input = json!({"container":"api","levels":["ERROR","FATAL"],"since":"1h","keyword":"timeout"});
+            assert!(mcp_tools::resolve(&db, &other, &tool, input.clone()).is_err());
+            let (_, a) = mcp_tools::resolve(&db, &dev, &tool, input)?;
+            assert!(matches!(policy::decide(&dev, &a), Decision::Ask(_)));
+            assert!(!a.summary().contains("timeout"));
+            let mut auto = dev.clone();
+            auto.mode = Mode::Auto;
+            auto.allow = vec!["pwd".into()];
+            assert!(matches!(policy::decide(&auto, &a), Decision::Ask(_)));
+            auto.allow.push(policy::LOGS.into());
+            assert!(matches!(policy::decide(&auto, &a), Decision::Allow(_)));
+            assert!(matches!(policy::decide(&off, &a), Decision::Deny(_)));
+            for invalid in [
+                json!({"container":"x; id"}),
+                json!({"container":"a","since":"25h"}),
+                json!({"container":"a","since":"0m"}),
+                json!({"container":"a","keyword":"a\nb"}),
+                json!({"container":"a","levels":["ALL"]}),
+                json!({"container":"a","levels":["WARN","WARN"]}),
+                json!({"container":"a","tail":10001}),
+                json!({"container":"a","context":21}),
+                json!({"container":"a","limit":101}),
+                json!({"container":"api","command":"pwd"}),
+            ] {
+                assert!(mcp_tools::resolve(&db, &dev, &tool, invalid).is_err());
+            }
+        }
         let mut backend = Backend::new(db)?;
         backend.enabled = true;
         let hub = Arc::new(Mutex::new(backend));
         let msg = json!({"id":1,"method":"tools/list","jsonrpc":"2.0"});
         let response = dispatch(&hub, msg.clone(), 0).await.unwrap();
         let tools = response["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 8);
+        assert_eq!(tools.len(), 11);
         let tool = tools.iter().find(|t| t["name"] == name).unwrap();
         assert_eq!(
             tool["inputSchema"]["properties"]["device"]["enum"],
             json!([dev.id])
         );
-        let args = json!({"name":name,"arguments":{"device":dev.id,"container":"api"}});
+        let name = "plugin_tern_docker_search_logs";
+        let args =
+            json!({"name":name,"arguments":{"device":dev.id,"container":"api","context":10}});
         let pending = call(&hub, &args, 0);
         tokio::pin!(pending);
         tokio::select! {_=&mut pending=>panic!("approval required"),_=tokio::time::sleep(Duration::from_millis(10))=>{}}

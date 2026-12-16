@@ -144,6 +144,34 @@
 #docker-search {
   flex-wrap: wrap;
 }
+#log-options {
+  flex-wrap: wrap;
+}
+#docker-body #log-options select {
+  font-size: 12px;
+  padding: 0 4px;
+  height: 26px;
+  width: auto;
+}
+#docker-body #log-options .btn,
+#docker-body #log-analysis {
+  padding: 0 8px;
+  font-size: 12px;
+}
+#log-analysis[aria-pressed='true'],
+#log-options button[aria-pressed='true'] {
+  background: var(--soft);
+  color: var(--accent);
+}
+#docker-status.partial {
+  color: var(--warm);
+}
+#docker-body section:has(#log-options:not([hidden])) {
+  overflow-y: auto;
+}
+#docker-body #docker-log {
+  min-height: 44px;
+}
 #docker-search input {
   min-width: 95px;
 }

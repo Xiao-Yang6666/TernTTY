@@ -2,6 +2,7 @@ import { $, app, icon, esc, toast, bytes, confirmAction } from './common.js';
 import './document.css';
 
 let bundle, current;
+export const documentBusy = () => !!(current?.busy || current?.dirty);
 function loadEditor() {
   if (!bundle)
     bundle = new Promise((resolve, reject) => {

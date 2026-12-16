@@ -46,6 +46,10 @@ try {
               });
             return 1;
           }
+          if (cmd === 'check_update')
+            return { version: '0.6.6', signed: true, install: true, notes: '<b>New</b>' };
+          if (cmd === 'download_update') return '';
+          if (cmd === 'install_update') throw Error('unexpected install');
           if (cmd === 'startup') return args.enabled ?? false;
           if (cmd === 'backup_lock') {
             window.unlockDone?.({ session: 'stale', ttl: 300 });
@@ -99,13 +103,20 @@ try {
                 ],
                 tools,
                 folders: [],
-                version: '0.6.4',
+                version: '0.6.5',
                 queue: [],
                 prefs: {},
               };
             if (args.op === 'queue') return [];
           }
-          if (cmd === 'plugin_catalog') return files;
+          if (cmd === 'plugin_catalog')
+            return args.repo
+              ? window.newDocker
+                ? files
+                    .filter((f) => f.includes('tern.docker'))
+                    .map((f) => f.replace('1.2.0', '1.3.0'))
+                : []
+              : files;
           if (cmd === 'plugin_info')
             return {
               ...JSON.parse(JSON.parse(args.text).payload).manifest,
@@ -212,6 +223,12 @@ try {
     await click('[name=mcpScope]');
     await snap('mcp-permission');
     await click('#modal [type=submit]');
+    await page.evaluate(() => (window.newDocker = true));
+    await click('#plugin-refresh');
+    await click('[data-update="tern.docker"]');
+    assert.match(await page.innerText('#modal'), /1\.3\.0/);
+    assert.equal(await page.isChecked('#modal [name=scope]'), false);
+    await click('#modal [data-act=cancel]');
     await click('[data-more="tern.docker"]');
     await click('[data-permissions="tern.docker"]');
     assert.equal(await page.isChecked('[name=mcpScope]'), true);
@@ -249,6 +266,16 @@ try {
     );
     await click('[data-act=sec-general]');
     assert.equal(await page.isChecked('[name=autoFiles]'), false);
+    await click('#update-check');
+    await click('#update-view');
+    assert.equal(await page.locator('#modal b').count(), 0);
+    await click('#modal .actions [data-act=cancel]');
+    assert.equal(await page.isVisible('#update-hint'), false);
+    await click('#update-view');
+    await click('#modal [type=submit]');
+    await click('#update-hint');
+    assert.match(await page.innerText('#modal'), /断开/);
+    await click('#modal [data-act=cancel]');
     await click('#guide');
     await snap('guide');
     await click('#modal [value=restore]');

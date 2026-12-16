@@ -59,6 +59,11 @@ pub enum Risk {
 #[derive(Clone, Deserialize, Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
+    #[serde(skip_deserializing)]
+    DockerQuery {
+        mode: crate::docker_logs::Mode,
+        query: crate::docker_logs::Query,
+    },
     Exec {
         command: String,
     },
@@ -82,6 +87,7 @@ pub enum Action {
 impl Action {
     pub fn summary(&self) -> String {
         match self {
+            Self::DockerQuery { mode, query } => query.summary(*mode),
             Self::Exec { command } => command.chars().take(512).collect(),
             Self::List { path } => format!("列目录 {path}"),
             Self::Read { path } => format!("读取 {path}"),
@@ -99,6 +105,10 @@ impl Action {
     }
     pub fn check(&self, device: &Device) -> Result<Risk> {
         let path = match self {
+            Self::DockerQuery { mode, query } => {
+                query.check(*mode)?;
+                return Ok(Risk::Query);
+            }
             Self::Exec { command } => return classify(command),
             Self::List { path }
             | Self::Read { path }
@@ -131,7 +141,7 @@ impl Action {
                 ensure!(path != &device.root, "请先在人工终端创建授权根目录");
                 Ok(Risk::Change)
             }
-            Self::Exec { .. } => unreachable!(),
+            Self::Exec { .. } | Self::DockerQuery { .. } => unreachable!(),
         }
     }
 }
@@ -290,12 +300,16 @@ pub fn decide(dev: &Device, action: &Action) -> Decision {
         return Ask("该设备要求逐次确认".into());
     }
     if risk == Risk::Query {
-        if let Action::Exec { command } = action
-            && !dev.allow.is_empty()
-            && !dev.allow.contains(command)
-            && !docker_query(command).is_some_and(|(key, _)| dev.allow.iter().any(|v| v == key))
-            && dev.mode != Mode::Full
-        {
+        let allowed = match action {
+            Action::Exec { command } => {
+                dev.allow.contains(command)
+                    || docker_query(command)
+                        .is_some_and(|(key, _)| dev.allow.iter().any(|v| v == key))
+            }
+            Action::DockerQuery { .. } => dev.allow.iter().any(|v| v == LOGS),
+            _ => true,
+        };
+        if !allowed && !dev.allow.is_empty() && dev.mode != Mode::Full {
             return Ask("未在此设备的自动允许清单内".into());
         }
         return Allow("内置只读操作".into());

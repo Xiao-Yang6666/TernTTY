@@ -2,6 +2,7 @@
 mod appearance;
 mod backup;
 mod docker;
+mod docker_logs;
 mod mcp;
 mod plugin_windows;
 mod plugins;
@@ -17,6 +18,7 @@ mod terminal;
 #[cfg(unix)]
 #[path = "terminal_unix.rs"]
 mod terminal;
+mod updates;
 mod workspace;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -528,6 +530,10 @@ fn app_commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
         plugins::plugin_info,
         plugins::plugin_manage,
         plugins::plugin_catalog,
+        updates::check_update,
+        updates::download_update,
+        updates::install_update,
+        updates::releases_page,
         plugins::run_plugin,
         plugin_badge,
         open_session,
@@ -610,6 +616,7 @@ fn run() -> Result<()> {
         .manage(hub.clone())
         .manage(Sessions::default())
         .manage(plugins::Jobs::default())
+        .manage(updates::Pending::default())
         .manage(plugin_windows::Windows::default())
         .manage(Listings::default())
         .manage(transfers.clone())

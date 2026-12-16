@@ -783,9 +783,30 @@ async fn web_catalog(repo: &str) -> Result<Vec<String>> {
         "不支持的插件源格式或包数量超过 24"
     );
     let mut packages = vec![];
+    let app_version = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
+    let bundled = if repo == "Xiao-Yang6666/TernTTY-Plugins" {
+        local_catalog(&extension_dir()?)?
+    } else {
+        vec![]
+    };
+    let known: HashMap<_, _> = bundled
+        .iter()
+        .map(|pack| (hex(pack.as_bytes()), pack))
+        .collect();
     for entry in entries {
         let name = entry["file"].as_str().context("缺少文件名")?;
         ensure!(catalog_file(name), "不支持的插件文件名");
+        if let Some(minimum) = entry["minApp"].as_str()
+            && semver::Version::parse(minimum)? > app_version
+        {
+            continue;
+        }
+        if let Some(hash) = entry["sha256"].as_str()
+            && let Some(local) = known.get(hash)
+        {
+            packages.push((*local).clone());
+            continue;
+        }
         let text = fetch(name.to_owned(), MAX_BYTES).await?;
         ensure!(
             entry["sha256"] == hex(text.as_bytes()),
@@ -803,21 +824,22 @@ pub async fn plugin_catalog(repo: Option<String>) -> IpcResult<Vec<String>> {
             .map_err(|_| "加载插件源超时".to_string())?
             .map_err(err);
     }
-    let result = (|| -> Result<_> {
-        let exe = std::env::current_exe()?;
-        let dir = exe.parent().context("程序目录不可用")?.join("extensions");
-        #[cfg(target_os = "macos")]
-        let dir = if !dir.exists() {
-            exe.parent()
-                .and_then(|p| p.parent())
-                .context("应用资源目录不可用")?
-                .join("Resources/extensions")
-        } else {
-            dir
-        };
-        local_catalog(&dir)
-    })();
-    result.map_err(err)
+    extension_dir()
+        .and_then(|dir| local_catalog(&dir))
+        .map_err(err)
+}
+fn extension_dir() -> Result<std::path::PathBuf> {
+    let exe = std::env::current_exe()?;
+    let dir = exe.parent().context("程序目录不可用")?.join("extensions");
+    #[cfg(target_os = "macos")]
+    if !dir.exists() {
+        return Ok(exe
+            .parent()
+            .and_then(|p| p.parent())
+            .context("应用资源目录不可用")?
+            .join("Resources/extensions"));
+    }
+    Ok(dir)
 }
 
 #[cfg(test)]

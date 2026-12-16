@@ -41,19 +41,12 @@ function Write-TernArchive([string]$outPath,[string]$prefix,[string[]]$paths){
  [System.IO.File]::Move($tempFile,$outPath,$true)
 }
 $legal=@('LICENSE','NOTICE')
-$paths=$legal+@('CONTRIBUTING.md','CHANGELOG.md','SECURITY.md','README.en.md','tests/screenshots.mjs','docs/guide.md','docs/images/home.png','docs/images/workspace.png','docs/images/approval.png','.gitignore','README.md','package.json','package-lock.json','Cargo.toml','Cargo.lock','tauri.conf.json','build.mjs','build.rs','icons/terntty.png','capabilities/main.json','ui/themes.json','src/observe_linux.sh','src/observe_windows.ps1','extensions/README.md','extensions/sakura.json','extensions/uptime.json','extensions/utc.json','tests/extensions.test.mjs','tests/ui.mjs')
+$paths=$legal+@('CONTRIBUTING.md','CHANGELOG.md','SECURITY.md','README.en.md','tests/screenshots.mjs','docs/guide.md','docs/images/home.png','docs/images/workspace.png','docs/images/approval.png','.gitignore','README.md','package.json','package-lock.json','Cargo.toml','Cargo.lock','tauri.conf.json','build.mjs','build.rs','icons/terntty.png','capabilities/main.json','ui/themes.json','src/observe_linux.sh','src/docker_logs.py','tests/docker_logs.py','src/observe_windows.ps1','extensions/README.md','extensions/sakura.json','extensions/uptime.json','extensions/utc.json','tests/extensions.test.mjs','tests/ui.mjs')
 $paths+=Get-ChildItem -Path '.\ui\*','.\src\*' -Include '*.rs','*.js','*.css','*.html' -File | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) }
 $extensions=@('extensions/clam.tern','extensions/logs.tern','extensions/overview.tern','extensions/docker.tern','extensions/index.json')
-$dev=@('plugins/README.md','plugins/Cargo.toml','plugins/Cargo.lock','plugins/pack.mjs')
-foreach($name in 'sdk','logs','clam','overview','docker'){
- $dev+="plugins/$name/Cargo.toml"
- $dev+="plugins/$name/src/lib.rs"
- if($name -ne 'sdk'){$dev+="plugins/$name/manifest.json"}
-}
-$paths+=@('.gitattributes','src/release.pub')+$dev+$extensions
-Write-TernArchive (Join-Path $root "release\TernTTY-$version-plugin-sdk.zip") 'TernTTY-SDK/' ($legal+$dev+@('src/release.pub','extensions/README.md','extensions/sakura.json','extensions/utc.json','extensions/uptime.json','.gitattributes','.gitignore'))
+$paths+=@('.gitattributes','src/release.pub')+$extensions
 $paths+=@('crates/backup/Cargo.toml','crates/backup/src/lib.rs','.github/workflows/release.yml')
-$paths+=Get-ChildItem -Path '.\packaging\*','.\src\backup\*' -Include '*.rs','*.ps1','*.nsi','*.swift','*.sh','*.policy' -File | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) }
+$paths+=Get-ChildItem -Path '.\packaging\*','.\src\backup\*' -Include '*.rs','*.ps1','*.nsi','*.mjs','*.swift','*.sh','*.policy' -File | ForEach-Object { [IO.Path]::GetRelativePath($root,$_.FullName) }
 Write-TernArchive $src "TernTTY-$version/" $paths
 
 $stage=New-Item -ItemType Directory -Path ("target\portable-"+[Guid]::NewGuid())

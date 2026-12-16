@@ -9,7 +9,7 @@
     <img alt="Rust and Tauri" src="https://img.shields.io/badge/Rust-Tauri_2-303743?style=flat-square&logo=rust">
   </p>
   <p><a href="README.md">简体中文</a> · English</p>
-  <p><a href="https://github.com/Xiao-Yang6666/TernTTY/releases/latest">Download</a> · <a href="docs/guide.md">User guide (中文)</a> · <a href="plugins/README.md">Plugin SDK</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
+  <p><a href="https://github.com/Xiao-Yang6666/TernTTY/releases/latest">Download</a> · <a href="docs/guide.md">User guide (中文)</a> · <a href="https://github.com/Xiao-Yang6666/TernTTY-Plugins/blob/main/plugins/README.md">Plugin SDK</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
 </div>
 
 TernTTY is a Rust desktop terminal for SSH, SFTP and local shells. Browse remote files, forward a local port and check Linux host metrics without leaving a session. A local Model Context Protocol (MCP) server gives agents access to selected hosts under independent rules.
@@ -36,14 +36,16 @@ Open the shield next to a device. Choose **只读** for read-only access and **�
 
 Devices are hidden from agents by default. Access levels control queries, file writes and service operations. Approval modes control when to ask. File overwrites and service changes always require approval. These rules apply only to requests made through TernTTY's MCP server.
 
-## Backups and plugins
+## Updates, backups and plugins
+
+Check for stable releases in Settings → General. The Windows installer supports confirmed restarts. Portable, macOS and Linux users can download verified packages for manual installation. The plugin center lists compatible updates.
 
 The SSH toolbar keeps files, tunnels and Docker within reach even when the panel is collapsed. Drag to resize, dock on the right, float or maximize it. Edit remote YAML and other UTF-8 text files, preview Markdown, and combine log levels with text search. The plugin center opens over the current workspace.
 
-Docker 1.1.0 can expose read-only container lists and logs over MCP. Enable access per device in the plugin permissions. These tools are off by default and follow the device approval policy. See the [plugin SDK](plugins/README.md) for the manifest and parameters.
+Docker 1.2.0 can expose read-only container lists, log search, summaries and context over MCP. Enable access per device in the plugin permissions. These tools are off by default and follow the device approval policy. See the [plugin SDK](https://github.com/Xiao-Yang6666/TernTTY-Plugins/blob/main/plugins/README.md) for the manifest and parameters.
 
 Encrypted backups support local storage, WebDAV, OneDrive, Google Drive, GitHub and Gitee. Cloud drives require desktop OAuth configuration. Use private repositories. Restore merges additions and asks about conflicts. SSH passwords, private key contents, MCP tokens and plugin binaries stay out of the archive. Reinstall and authorize plugins separately.
 
 ## Develop
 
-Install stable Rust, Node.js 22 and [platform dependencies](docs/guide.md#发行包构建), then run `npm ci` and `npm run dev`. See [contributing](CONTRIBUTING.md), [plugin examples](plugins/overview), [security](SECURITY.md) and [Apache-2.0](LICENSE).
+Install stable Rust, Node.js 22 and [platform dependencies](docs/guide.md#发行包构建), then run `npm ci` and `npm run dev`. See [contributing](CONTRIBUTING.md), [plugin examples](https://github.com/Xiao-Yang6666/TernTTY-Plugins/tree/main/plugins/overview), [security](SECURITY.md) and [Apache-2.0](LICENSE).

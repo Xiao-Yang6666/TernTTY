@@ -1,4 +1,5 @@
 //! Restricted host adapter. No shell strings or target IDs from Wasm.
+use crate::docker_logs::{Mode, Query};
 use crate::{Device, providers, ssh, store::Access};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -10,6 +11,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 pub enum Operation {
     List,
     Logs { id: String, tail: u16 },
+    Analyze { mode: Mode, query: Query },
     Start { id: String },
     Stop { id: String },
     Restart { id: String },
@@ -22,6 +24,7 @@ impl Operation {
         match self {
             Self::List => "Docker 容器列表",
             Self::Logs { .. } => "Docker 容器日志",
+            Self::Analyze { mode, .. } => mode.title(),
             Self::Start { .. } => "启动容器",
             Self::Stop { .. } => "停止容器",
             Self::Restart { .. } => "重启容器",
@@ -36,6 +39,10 @@ impl Operation {
         }
     }
     pub fn check(&self, access: &Access) -> Result<()> {
+        if let Self::Analyze { mode, query } = self {
+            ensure!(valid_id(&query.container), "容器 ID 无效");
+            return query.check(*mode);
+        }
         if self.write().is_some() {
             ensure!(
                 matches!(access, Access::Write | Access::All),
@@ -96,6 +103,9 @@ fn containers(text: &str) -> Result<Value> {
     Ok(json!({"containers":list}))
 }
 pub async fn collect(dev: &Device, secret: &str, op: &Operation) -> Result<Value> {
+    if let Operation::Analyze { mode, query } = op {
+        return query.run(*mode, dev, secret).await;
+    }
     let mut cmd = ssh::command(dev, secret, false)?;
     cmd.arg(&dev.host).arg(op.command()?);
     let (out, err, status) = providers::run(cmd, 35).await?;

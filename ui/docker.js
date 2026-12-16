@@ -24,6 +24,12 @@ export function dockerPanel(root, { tool, id, name, access }) {
            .join('')}</div>
          <select id="docker-tail" aria-label="日志行数">${[100, 200, 500, 1000].map((n) => `<option ${n === 200 ? 'selected' : ''} value="${n}">最近 ${n} 行</option>`).join('')}</select>
          <button class="icon" id="log-refresh" title="刷新日志" aria-label="刷新日志">${icon('RefreshCw')}</button>
+         <button class="btn" id="log-analysis" title="在远端搜索、统计日志和查看上下文" aria-pressed="false">分析</button>
+       </div>
+       <div class="line" id="log-options" hidden>
+         <select id="log-since" aria-label="分析时间范围"><option value="5m">近 5 分钟</option><option value="15m">近 15 分钟</option><option value="1h" selected>近 1 小时</option><option value="6h">近 6 小时</option><option value="24h">近 24 小时</option></select>
+         <select id="log-context" aria-label="匹配行上下文"><option value="0">仅匹配行</option><option value="3">上下文 ±3</option><option value="10">上下文 ±10</option><option value="20">上下文 ±20</option></select>
+         <button class="btn" id="log-run">搜索</button><button class="btn" id="log-stats">统计</button>
        </div>
        <pre id="docker-log" tabindex="0"></pre>
        <small role="status" id="docker-status"></small></section></div>`;
@@ -35,17 +41,24 @@ export function dockerPanel(root, { tool, id, name, access }) {
     list = $('#containers'),
     filter = $('#docker-filter'),
     search = $('#log-search'),
+    analysis = $('#log-analysis'),
+    options = $('#log-options'),
+    since = $('#log-since'),
+    context = $('#log-context'),
     tail = $('#docker-tail');
   let entries = [],
     current,
     logs = [],
     level = 'all',
     busy = false,
-    loaded = false;
+    loaded = false,
+    remote = false,
+    summary = false;
   function setBusy(value) {
     busy = value;
     for (const b of $$('button,select', root)) b.disabled = value;
-    search.disabled = value || !loaded;
+    search.disabled = value || (!loaded && !remote);
+    context.disabled = value || summary;
   }
   function query(op, params = {}) {
     return invoke('run_plugin', {
@@ -76,20 +89,28 @@ export function dockerPanel(root, { tool, id, name, access }) {
     output.scrollTop = pendingScroll ? 0 : output.scrollHeight;
     pendingScroll = undefined;
   }
+  function drawLevels() {
+    for (const button of $$('[data-level]', root)) {
+      const key = button.dataset.level;
+      button.setAttribute('aria-pressed', String(key === level));
+      if (remote) {
+        button.title = button.textContent;
+        delete button.dataset.count;
+        continue;
+      }
+      const count = key === 'all' ? logs.length : logs.filter((r) => r.level === key).length;
+      button.title = button.textContent + ' · ' + count + ' 行';
+      if (key === 'error' || key === 'warn') button.dataset.count = count || '';
+    }
+  }
   function renderLogs() {
-    if (!loaded) return;
+    if (!loaded || remote) return;
     const q = search.value.trim();
     const match = filterRows(logs, level, q);
     const filtered = q || level !== 'all';
     status.textContent =
       (filtered ? '匹配 ' + match.length + ' / ' : '') + logs.length + ' 行 · 标准输出和错误输出';
-    for (const button of $$('[data-level]', root)) {
-      const key = button.dataset.level;
-      button.setAttribute('aria-pressed', String(key === level));
-      const count = key === 'all' ? logs.length : logs.filter((r) => r.level === key).length;
-      button.title = button.textContent + ' · ' + count + ' 行';
-      if (key === 'error' || key === 'warn') button.dataset.count = count || '';
-    }
+    drawLevels();
     output.innerHTML =
       match
         .map(
@@ -99,6 +120,101 @@ export function dockerPanel(root, { tool, id, name, access }) {
         .join('\n') || (filtered ? '没有匹配的日志' : '暂无日志');
     pendingScroll = !!filtered;
     applyScroll();
+  }
+  function setAnalysis(enabled) {
+    remote = enabled;
+    summary = false;
+    options.hidden = !remote;
+    tail.hidden = remote;
+    analysis.setAttribute('aria-pressed', String(remote));
+    analysis.textContent = remote ? '返回日志' : '分析';
+    search.placeholder = remote ? '关键词 · 回车搜索' : '搜索当前日志';
+    search.setAttribute('aria-label', search.placeholder);
+    search.maxLength = remote ? 128 : 2048;
+    status.classList.remove('partial');
+    drawLevels();
+  }
+  function report(data) {
+    const cap = data.scanLimited ? ' · 仅扫描最近 ' + data.scanned + ' 行' : '';
+    const limited = data.resultLimited ? ' · 结果已精简，请缩小范围' : '';
+    status.textContent =
+      '近 ' +
+      data.since +
+      ' · 扫描 ' +
+      data.scanned +
+      ' 行 · 命中 ' +
+      data.matched +
+      ' 行' +
+      cap +
+      limited;
+    status.classList.toggle('partial', !!data.truncated);
+    if (summary) {
+      const counts = ['ERROR', 'FATAL', 'WARN', 'INFO', 'DEBUG', 'OTHER'].map(
+        (k) =>
+          '<span class="log-' +
+          (k === 'FATAL' ? 'error' : k.toLowerCase()) +
+          '">' +
+          k +
+          ' ' +
+          Number(data.counts[k] || 0) +
+          '</span>',
+      );
+      const group = (title, items) =>
+        '\n\n' +
+        title +
+        '\n' +
+        (items.map((x) => '  ' + Number(x.count) + ' × ' + esc(x.name ?? x.message)).join('\n') ||
+          '  无');
+      output.innerHTML =
+        counts.join('   ') +
+        group('异常类型', data.exceptions) +
+        group('重复错误与警告', data.repeated);
+    } else {
+      output.innerHTML =
+        data.rows
+          .map((r, i) => {
+            const gap = i && data.rows[i - 1].line + 1 !== r.line ? '···\n' : '';
+            const kind =
+              { ERROR: 'error', FATAL: 'error', WARN: 'warn', INFO: 'info', DEBUG: 'debug' }[
+                r.level
+              ] || 'plain';
+            return (
+              gap +
+              '<span class="log-' +
+              kind +
+              '"><span class="log-time">' +
+              (r.hit ? '› ' : '  ') +
+              String(Number(r.line)).padStart(4) +
+              '  </span>' +
+              esc(r.text) +
+              (r.clipped ? ' …' : '') +
+              '</span>'
+            );
+          })
+          .join('\n') || '扫描范围内没有匹配的日志';
+    }
+    pendingScroll = true;
+    applyScroll();
+  }
+  async function analyze(stats = false) {
+    summary = stats;
+    $('#log-stats').setAttribute('aria-pressed', String(stats));
+    $('#log-run').setAttribute('aria-pressed', String(!stats));
+    const radius = Number(context.value);
+    const mode = stats ? 'summary' : radius ? 'context' : 'search';
+    const levels =
+      level === 'error' ? ['ERROR', 'FATAL'] : level === 'all' ? [] : [level.toUpperCase()];
+    const input = {
+      container: current.id,
+      since: since.value,
+      levels,
+      keyword: search.value.trim(),
+    };
+    if (!stats) Object.assign(input, { context: radius, limit: radius ? 10 : 50 });
+    output.textContent = '';
+    status.classList.remove('partial');
+    status.textContent = '正在远端分析，最多扫描 10,000 行…';
+    report(await query('analyze', { mode, query: input }));
   }
   async function getLogs() {
     loaded = false;
@@ -139,6 +255,7 @@ export function dockerPanel(root, { tool, id, name, access }) {
     if (current?.id !== c.id) {
       search.value = '';
       level = 'all';
+      setAnalysis(false);
     }
     current = c;
     drawList();
@@ -170,7 +287,8 @@ export function dockerPanel(root, { tool, id, name, access }) {
           await refresh(c.id);
         });
     setBusy(true);
-    await getLogs();
+    if (remote) await analyze(summary);
+    else await getLogs();
   }
   async function refresh(keep) {
     entries = [];
@@ -181,13 +299,17 @@ export function dockerPanel(root, { tool, id, name, access }) {
     meta.replaceChildren();
     output.textContent = '';
     $('#docker-search').hidden = true;
+    options.hidden = true;
     $('#docker-summary').textContent = '正在读取…';
     status.textContent = '';
     const data = await query('list');
     entries = data.containers;
     $('#docker-summary').textContent = data.summary.headline;
     const previous = entries.find((c) => c.id === keep);
-    if (previous) return select(previous);
+    if (previous) {
+      options.hidden = !remote;
+      return select(previous);
+    }
     current = null;
     drawList();
     output.textContent = entries.length ? '选择容器查看详情和日志' : '当前设备暂无容器';
@@ -196,11 +318,31 @@ export function dockerPanel(root, { tool, id, name, access }) {
   $('#docker-pick-refresh').onclick = $('#docker-refresh').onclick = () =>
     job(() => refresh(current?.id));
   filter.oninput = drawList;
-  search.oninput = renderLogs;
+  analysis.onclick = () => {
+    setAnalysis(!remote);
+    if (remote) job(() => analyze());
+    else job(getLogs);
+  };
+  $('#log-run').onclick = () => job(() => analyze());
+  $('#log-stats').onclick = () => job(() => analyze(true));
+  since.onchange = () => job(() => analyze(summary));
+  context.onchange = () => job(() => analyze());
+  search.oninput = () => {
+    if (!remote) return renderLogs();
+    output.textContent = '';
+    status.textContent = '按回车搜索，或点击统计';
+    status.classList.remove('partial');
+  };
+  search.onkeydown = (event) => {
+    if (remote && event.key === 'Enter' && !event.isComposing) job(() => analyze());
+  };
   for (const b of $$('[data-level]', root))
     b.onclick = () => {
       level = b.dataset.level;
-      renderLogs();
+      if (remote) {
+        drawLevels();
+        job(() => analyze(summary));
+      } else renderLogs();
     };
   root.onkeydown = (e) => {
     if (
@@ -214,7 +356,8 @@ export function dockerPanel(root, { tool, id, name, access }) {
       search.focus();
     }
   };
-  tail.onchange = $('#log-refresh').onclick = () => job(getLogs);
+  tail.onchange = $('#log-refresh').onclick = () =>
+    job(() => (remote ? analyze(summary) : getLogs()));
   void job(() => refresh());
   return applyScroll;
 }

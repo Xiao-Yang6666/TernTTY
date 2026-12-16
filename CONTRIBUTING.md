@@ -10,7 +10,7 @@ Install stable Rust, Node.js 22 and the [platform prerequisites](docs/guide.md#�
 npm ci
 npm run build
 node --test tests/extensions.test.mjs
-npm run plugins:test
+python -B tests/docker_logs.py
 cargo fmt --all --check
 cargo test --workspace --locked
 cargo clippy --workspace --locked --all-targets -- -D warnings
@@ -21,7 +21,7 @@ The UI suite (`node tests/ui.mjs`) uses Microsoft Edge with a mock backend. Run 
 ## Where to start
 
 - **Themes and widgets** · [JSON format](extensions/README.md). Include a screenshot with fictional hostnames.
-- **Tools** · [Rust SDK](plugins/README.md). Use a community namespace and your own signing key stored outside this repository. Submit source and tests. Do not commit private keys or replace the release public key.
+- **Tools** · [Rust SDK](https://github.com/Xiao-Yang6666/TernTTY-Plugins/blob/main/plugins/README.md). Use a community namespace and your own signing key stored outside this repository. Submit source and tests. Do not commit private keys or replace the release public key.
 - **Core** · Terminal backends live in `src/terminal*.rs`. Agent decisions live in `src/policy.rs`. Storage and merge rules live in `src/store.rs` and `src/backup/`. Frontend source lives in `ui/`.
 
 Explain the user-visible change, list the platforms tested and include a regression test when practical. Keep personal paths, tokens, SSH configuration, actual hostnames, backup archives and generated build directories out of commits. For confidential reports see [SECURITY.md](SECURITY.md).

@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { backupPage, leaveBackup } from './backup.js';
+import { startUpdates, renderUpdates } from './updates.js';
 import themes from './themes.json';
 import { save as saveAppearance } from './appearance.js';
 const windows = () => !app.platform || app.platform === 'windows';
@@ -95,10 +96,11 @@ export function renderStatus() {
       ? `<span>${icon('Terminal', 13)}${p.ready ? (p.dev ? 'SSH' : nameOf(p)) : p.state === 'offline' ? '已断开' : '正在连接'}</span><span>${p.term.cols} × ${p.term.rows}</span><span>UTF-8</span>${btn('complete', 'ListFilter', '命令补全 Alt /', '补全', 'text')}`
       : `<span>TernTTY · v${app.version}</span><span>${app.devices.length} 台设备 · ${live} 个活跃会话</span>`
   }
-    <span id="widgets" hidden></span><i class="push"></i><button data-act="security"><i class="dot ${app.enabled && !app.error ? 'live' : ''}"></i>MCP ${app.error ? '异常' : app.enabled ? '运行中' : '已暂停'}</button>
+    <span id="widgets" hidden></span><i class="push"></i><button id="update-hint" hidden></button><button data-act="security"><i class="dot ${app.enabled && !app.error ? 'live' : ''}"></i>MCP ${app.error ? '异常' : app.enabled ? '运行中' : '已暂停'}</button>
     <button data-act="approvals">${icon('Bell', 14)}待审批 ${app.queue.length}</button>
     ${btn('settings', 'Settings', '设置')}`;
   renderWidgets();
+  renderUpdates();
 }
 function launcher() {
   modal.className = 'launcher';
@@ -214,6 +216,8 @@ function preferences() {
   const check = (key, title, help, defaultOn = true) =>
     `<label class="pref"><span>${title}<small>${help}</small></span><input type="checkbox" name="${key}" ${(app.prefs[key] ?? defaultOn) ? 'checked' : ''}></label>`;
   $('#security-content').innerHTML = `<div class="prefs">
+    <h3>软件更新</h3><div class="pref"><span>TernTTY v${esc(app.version)}<small id="update-state"></small></span><button class="btn" id="update-check">检查更新</button><button class="btn primary" id="update-view" hidden></button></div>
+    ${check('autoUpdate', '自动检查更新', '启动后和每隔 24 小时检查应用，在插件中心检查官方插件。不会自动安装。')}
     <h3>启动</h3>
     <label class="pref"><span>登录系统时启动 TernTTY<small>在后台运行，不自动连接 SSH 设备。</small></span><input name="autostart" type="checkbox" disabled></label>
     <label class="pref"><span>启动时开启 MCP<small>下次启动时生效。当前服务可在 MCP 接入中单独启停。</small></span><input name="mcpStart" type="checkbox" ${app.mcpStart ? 'checked' : ''}></label>
@@ -228,6 +232,7 @@ function preferences() {
     <div class="pref"><span>最近连接<small>保留最近 12 个连接，清空记录不会删除设备。</small></span>${btn('clear-recent', 'Trash2', '清空最近连接', '清空')}</div>
     <small>设置自动保存 · 关闭窗口后保留会话，退出托盘程序将断开连接。</small>
   </div>`;
+  renderUpdates();
   $('#guide').onclick = welcome;
   const startup = $('[name=autostart]');
   run(async () => {
@@ -550,6 +555,7 @@ document.addEventListener(
 run(async () => {
   await initSessions();
   await reload();
+  startUpdates();
 
   home();
   await listen('plugin-alerts', ({ payload }) => windowAlerts(payload));

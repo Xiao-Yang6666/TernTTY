@@ -19,4 +19,4 @@
 
 在「设置 → 插件 → 发现」中按需选择，或用「从文件安装」打开单个包。只复制文件不会启用插件。安装后包保存在本机数据库中。停用或卸载请使用「已安装」页面。功能插件由签名的 WebAssembly 模块实现，外观包沿用纯数据格式。
 
-开发文档见源码包中的 plugins/README.md，示例不依赖本机 SSH 设备。
+开发文档见 https://github.com/Xiao-Yang6666/TernTTY-Plugins/blob/main/plugins/README.md，示例不依赖本机 SSH 设备。

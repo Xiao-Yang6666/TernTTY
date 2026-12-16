@@ -8,9 +8,6 @@
     "build": "node build.mjs",
     "screenshots": "npm run build && node tests/screenshots.mjs",
     "test": "npm run build && node --test tests/extensions.test.mjs && node tests/ui.mjs",
-    "plugins:build": "cargo build --manifest-path plugins/Cargo.toml --release --locked --target wasm32-unknown-unknown",
-    "plugins:test": "cargo test --locked --manifest-path plugins/Cargo.toml",
-    "plugins:index": "node plugins/pack.mjs index extensions/logs.tern extensions/clam.tern extensions/overview.tern extensions/docker.tern extensions/sakura.json extensions/utc.json extensions/uptime.json > extensions/index.json",
     "dev": "npm run build && cargo run",
     "release": "npm run build && cargo build --release"
   },

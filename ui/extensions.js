@@ -217,7 +217,28 @@ async function toggle(p) {
   }
   refresh();
 }
+const officialRepo = 'Xiao-Yang6666/TernTTY-Plugins';
+function compatible(old, p) {
+  return (
+    !old.broken &&
+    old.kind === p.kind &&
+    p.version &&
+    newer(p.version, old.version || '0.0.0') &&
+    (!isTool(p) || old.fingerprint === p.fingerprint)
+  );
+}
+const catalogSource = (name) => (name && name !== officialRepo ? name : '');
+function availableUpdate(old) {
+  return listing?.packs.find(
+    (p) =>
+      p.id === old.id &&
+      compatible(old, p) &&
+      (isTool(p) ||
+        catalogSource(app.prefs.packageSources?.[old.id]) === catalogSource(origins.get(p))),
+  );
+}
 function row(p, discover) {
+  const update = !discover && availableUpdate(p);
   const tool = isTool(p),
     theme = p.kind === 'theme';
   const builtin = !tool && p.id.startsWith('tern.');
@@ -235,7 +256,7 @@ function row(p, discover) {
     `<button class="btn ${extra}" data-${action}="${p.id}" ${disabled ? 'disabled' : ''}>${label}</button>`;
   return `<div class="plugin-row"><div class="plugin-icon" ${theme ? `style="background:${p.ui.panel};color:${p.ui.accent}"` : ''}>${icon(glyph, 19)}</div>
  <div class="plugin-copy"><strong>${esc(p.name)}</strong>${!discover && tool && !p.broken ? `<span class="plugin-state ${enabled ? 'live' : ''}">${enabled ? '已启用' : '已停用'}</span>` : ''}
- <small>${meta}${p.mcp?.length ? (discover ? ' · 可选 MCP 工具' : ' · MCP ' + (p.mcpScopes?.filter((id) => app.devices.some((d) => d.id === id && d.access !== 'off')).length || 0) + ' 台') : ''}</small>${p.description ? `<small>${esc(p.description)}</small>` : ''}
+ <small>${meta}${!tool && p.version ? ' · v' + esc(p.version) : ''}${update ? ' · 可更新至 v' + esc(update.version) : ''}${p.mcp?.length ? (discover ? ' · 可选 MCP 工具' : ' · MCP ' + (p.mcpScopes?.filter((id) => app.devices.some((d) => d.id === id && d.access !== 'off')).length || 0) + ' 台') : ''}</small>${p.description ? `<small>${esc(p.description)}</small>` : ''}
  ${
    theme
      ? `<div class="plugin-swatch">${p.terminal.ansi
@@ -247,7 +268,8 @@ function row(p, discover) {
  <div class="plugin-actions">${
    discover
      ? button('install', '安装', false, 'install-button')
-     : (tool && enabled
+     : (update ? button('update', '更新', false, 'install-button') : '') +
+       (tool && enabled
          ? button('open', '打开')
          : p.broken
            ? ''
@@ -267,6 +289,7 @@ function drawList() {
   if (!list || page === 'developer') return;
   if ($('[data-more][aria-expanded=true]', list)) $('.action-menu')?.dismiss();
   const discover = page === 'discover';
+  $('#plugin-refresh').disabled = loading;
   if (discover && !listing) {
     list.innerHTML = '<p>正在读取插件目录…</p>';
     return;
@@ -288,34 +311,27 @@ function drawList() {
       .toLowerCase()
       .includes(query.trim().toLowerCase()),
   );
+  const n = [...tools(), ...installed()].filter(availableUpdate).length;
+  $('#extensions [data-page=installed]').textContent = n ? '已安装 · ' + n + ' 可更新' : '已安装';
   list.innerHTML =
-    (discover && listing.error ? `<p class="danger">${esc(listing.error)}</p>` : '') +
+    (listing?.error ? `<p class="danger">${esc(listing.error)}</p>` : '') +
     (selected.map((p) => row(p, discover)).join('') ||
       `<p class="empty">${query ? '没有匹配的插件' : discover && listing.packs.length ? '当前目录的插件已全部安装，可在「已安装」中管理。' : '目录为空，可从文件安装或选择插件源。'}</p>`);
   for (const el of $$('button', list)) {
     const [action, id] = Object.entries(el.dataset)[0];
     const pack = selected.find((p) => p.id === id);
-    const update =
-      isTool(pack) &&
-      !pack.broken &&
-      listing?.packs.find(
-        (p) =>
-          p.id === id &&
-          isTool(p) &&
-          p.fingerprint === pack.fingerprint &&
-          newer(p.version, pack.version),
-      );
+    const update = availableUpdate(pack);
     el.onclick = () =>
       run(() =>
         ({
           install: () => install(pack),
+          update: () => install(update),
           open: () => {
             closeExtensions();
             return toolsPanel(id);
           },
           more: () =>
             actionMenu(el, [
-              update && ['update', '更新到 v' + update.version, 'Download', () => install(update)],
               isTool(pack) &&
                 pack.enabled &&
                 pack.capability !== 'sessions.count' && [
@@ -332,50 +348,73 @@ function drawList() {
       );
   }
 }
-async function loadCatalog() {
-  const request = ++serial;
-  listing = null;
-  drawList();
+let loading = false,
+  checkedAt = 0;
+async function loadCatalog(manual = false) {
+  const request = ++serial,
+    repo = source;
+  loading = true;
   const packs = new Map();
   let rejected = 0,
     error = '';
-  try {
-    const files = await invoke('plugin_catalog', { repo: source || null });
+  function publish() {
+    if (request !== serial) return;
+    listing = {
+      packs: [...packs.values()].sort(
+        (a, b) => Number(isTool(b)) - Number(isTool(a)) || a.name.localeCompare(b.name, 'zh-CN'),
+      ),
+      error: error || (rejected ? '有 ' + rejected + ' 个重复或无效的包已忽略' : ''),
+    };
+    drawList();
+  }
+  async function read(origin, merge) {
+    const files = await invoke('plugin_catalog', { repo: origin || null });
     for (const file of files) {
-      if (serial !== request) return;
+      if (request !== serial) return;
       try {
+        if (merge && [...packs.values()].some((p) => p.text === file)) continue;
         const p = await decode(file);
-        if (packs.has(p.id)) throw Error('重复 ID');
-        origins.set(p, source);
+        const old = packs.get(p.id);
+        if (old && !merge) throw Error('重复 ID');
+        if (old && !compatible(old, p)) continue;
+        origins.set(p, origin);
         packs.set(p.id, p);
       } catch {
         rejected++;
       }
     }
-    if (rejected) error = `有 ${rejected} 个重复或无效的包已忽略`;
-  } catch (e) {
-    error = String(e);
   }
-  if (request !== serial) return;
-  listing = {
-    packs: [...packs.values()].sort(
-      (a, b) => Number(isTool(b)) - Number(isTool(a)) || a.name.localeCompare(b.name, 'zh-CN'),
-    ),
-    error,
-  };
   drawList();
+  try {
+    await read(repo, false);
+    if (!repo && (manual || app.prefs.autoUpdate !== false)) {
+      publish();
+      await read(officialRepo, true);
+    }
+  } catch (e) {
+    error = repo ? String(e) : '未能刷新插件目录，仍可使用本地包。';
+  } finally {
+    if (request === serial) {
+      checkedAt = Date.now();
+      loading = false;
+      publish();
+      if (manual && !error) toast('已检查插件更新');
+    }
+  }
 }
 function browse() {
   dialog(
     '选择插件源',
     field('GitHub 公开仓库', 'repo', source, 'owner/repo') +
-      '<p>留空使用应用目录中的 extensions。填写后仅在你选择或刷新时从 GitHub 读取 main 分支的插件目录和包。不会上传设备数据或自动安装。</p>',
+      '<p>留空使用本地包与官方插件仓。填写后仅在你选择或刷新时从 GitHub 读取 main 分支的插件目录和包。不会上传设备数据或自动安装。</p>',
     '加载目录',
     (form) => {
       source = form.get('repo').trim();
+      if (source === officialRepo) source = '';
       page = 'discover';
       query = '';
       listing = null;
+      void loadCatalog(true);
       extensionsPage();
     },
   );
@@ -435,13 +474,13 @@ export function extensionsPage() {
  ${
    page === 'developer'
      ? `<section class="plugin-help"><h3>贡献插件</h3>
- <p>主题与组件使用 JSON，功能插件使用签名的 WebAssembly 包。示例和完整构建步骤见源码包的 plugins 目录。</p>
+ <p>主题与组件使用 JSON，功能插件使用签名的 WebAssembly 包。示例与 SDK 见 GitHub 仓库 Xiao-Yang6666/TernTTY-Plugins。</p>
  <strong>01　制作外观包</strong><p>在外观页导出配色，修改 ID 和色值，从文件导入预览。状态栏组件可参考 extensions/utc.json。</p>
  <strong>02　开发功能插件</strong><p>复制 plugins/overview 示例，用 Rust SDK 接收结构化数据并返回视图。支持会话数量、日志事件、容器概览和 ClamAV 检查。清单填写 presentation 为 window 可默认独立打开。可通过 mcp 字段注册只读容器工具，需用户逐台授权。</p>
  <strong>03　分发与更新</strong><p>使用 pack.mjs 签名并生成索引。可分享单个文件或公开 GitHub 仓库地址。升级需要相同签名密钥和更高的版本号。</p>
  <strong>运行记录</strong><p>在设置的操作记录中查看插件执行与权限变更。运行失败的具体原因显示在插件面板。</p></section>`
-     : `<div class="line"><input id="plugin-filter" placeholder="搜索插件、主题和组件" aria-label="搜索插件" value="${esc(query)}">${page === 'discover' ? `<button class="btn" id="plugin-source">${icon('FolderOpen', 15)}插件源</button><button class="icon" id="plugin-refresh" title="刷新目录" aria-label="刷新目录">${icon('RefreshCw')}</button>` : ''}</div>
- <p>${page === 'discover' ? '当前目录 · ' + esc(source || '本地') + '　安装前可查看权限与签名。' : '停用功能插件将撤销授权，提醒记录保留至卸载或过期。'}</p>
+     : `<div class="line"><input id="plugin-filter" placeholder="搜索插件、主题和组件" aria-label="搜索插件" value="${esc(query)}">${page === 'discover' ? `<button class="btn" id="plugin-source">${icon('FolderOpen', 15)}插件源</button>` : ''}<button class="icon" id="plugin-refresh" title="检查插件更新" aria-label="检查插件更新">${icon('RefreshCw')}</button></div>
+ <p>${page === 'discover' ? '当前目录 · ' + esc(source || '官方与本地') + '　安装前可查看权限与签名。' : '停用功能插件将撤销授权，提醒记录保留至卸载或过期。'}</p>
  <div id="plugin-list"></div>`
  }</div>`;
   const missing = (app.restorePlugins || []).filter((p) => !findTool(p.id) && !findData(p.id));
@@ -487,14 +526,8 @@ export function extensionsPage() {
     query = e.target.value;
     drawList();
   };
-  if (page === 'installed' && !source && !listing) void loadCatalog();
-  if (page === 'discover') {
-    $('#plugin-source').onclick = browse;
-    $('#plugin-refresh').onclick = () => run(loadCatalog);
-    if (!listing) {
-      void loadCatalog();
-      return;
-    }
-  }
+  $('#plugin-refresh').onclick = () => run(() => loadCatalog(true));
+  if (page === 'discover') $('#plugin-source').onclick = browse;
+  if (!loading && (!listing || (!source && Date.now() - checkedAt > 86400000))) void loadCatalog();
   drawList();
 }

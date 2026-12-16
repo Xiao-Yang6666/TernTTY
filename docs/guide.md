@@ -29,8 +29,9 @@
 
 - 点击容器查看状态与日志，展开「详情」查看镜像、端口和创建时间。可选最近 100、200、500 或 1,000 行。日志按常见关键词着色，ERR、WARN、INFO、DEBUG 快筛可叠加文本搜索。级别由文本推断，排查缺失行时切回「全部」。点击刷新重新获取。
 - 插件读取需单独授权，关闭 MCP 不会关闭已授权的插件。设备权限为「读写」或「全部」时，允许在桌面端手动确认启动、停止、重启。插件不能自行执行命令。
-- 想让智能体读取日志，先在设备权限中启用 MCP，建议从只读开始。已有旧插件时，打开「插件中心 → 已安装 → Docker 容器 → … → 更新到 v1.1.0」，重新勾选设备并按需选中「开放 MCP」。已更新的用户在「管理权限」设置。保存后让智能体刷新工具列表。日志可能包含敏感信息，请谨慎授权。
-- 新增的 `plugin_tern_docker_list` 和 `plugin_tern_docker_logs` 只提供容器列表与近期日志，沿用设备策略、审批与审计。取消「开放 MCP」会撤销该设备的插件工具。内置 `exec_command` 有独立的设备规则，仍可能允许 `docker ps -a`、`docker logs --tail 100 api` 等命令。若要关闭智能体对整台设备的访问，请在设备权限中关闭 MCP。
+- 想让智能体读取日志，先在设备权限中启用 MCP，建议从只读开始。已有旧插件时，打开「插件中心 → 已安装 → Docker 容器 → 更新至 v1.2.0」，重新勾选设备并按需选中「开放 MCP」。已更新的用户在「管理权限」设置。保存后让智能体刷新工具列表。日志可能包含敏感信息，请谨慎授权。
+- Docker 1.2.0 与 TernTTY 0.6.5 增加 plugin_tern_docker_search_logs、plugin_tern_docker_log_summary 和 plugin_tern_docker_log_context。例如搜索时传入 {"device":"设备 ID","container":"api","since":"1h","levels":["ERROR","FATAL"],"keyword":"timeout","context":5,"limit":50}。统计不接受 context 和 limit。时间最多 24 小时，默认近 1 小时，扫描上限 10000 行、16 MiB。scanLimited 表示扫描窗口不完整，resultLimited 表示输出有省略。分析需要远端 /usr/bin/python3 和 /usr/bin/docker，缺少 Python 时仍可读普通日志。
+- 新增的 plugin_tern_docker_list 和 `plugin_tern_docker_logs` 只提供容器列表与近期日志，沿用设备策略、审批与审计。取消「开放 MCP」会撤销该设备的插件工具。内置 `exec_command` 有独立的设备规则，仍可能允许 `docker ps -a`、`docker logs --tail 100 api` 等命令。若要关闭智能体对整台设备的访问，请在设备权限中关闭 MCP。
 
 ## 日常使用
 
@@ -62,8 +63,8 @@
 - 启用普通功能插件后，终端和设置页左侧会出现插件窄栏。底部的拼图按钮会在当前页面上方打开插件中心，按 Esc 关闭并回到终端。普通插件可右键选择「在独立窗口打开」，Docker 只出现在底栏。仅启用 Docker 时窄栏自动隐藏，可从「设置 → 插件」管理插件。
 - 可在「已安装」中修改权限、停用或卸载。停用会撤销授权，卸载会清理本机该插件的提醒，操作记录仍然保留。0.4 版本的定时检查需重新授权并开启。
 - 插件只接收指定能力的数据。宿主执行固定的数据采集或检查操作，签名的 WebAssembly 模块负责处理结果。插件可以声明受限的 MCP 工具，不能直接调用 Shell、网络、文件系统、凭据、MCP 服务或 DOM。自签名插件首次安装需要自行核对发布者和公钥指纹，签名不能证明插件判断正确。
-- 支持从文件导入 .tern 或 .json。要读取社区仓库，选择「插件源」，填写公开 GitHub 仓库的 owner/repo。应用按需下载该仓库 main 分支 extensions 下的 index.json 和包，并校验 SHA-256。留空切回本地。更新需要原签名密钥、更高版本和新的目标授权。不会自动更新。
-- 「会话概览」是最小的 Rust 插件示例。参见[插件开发指南](../plugins/README.md)和[外观包说明](../extensions/README.md)。
+- 支持从文件导入 .tern 或 .json。要读取社区仓库，选择「插件源」，填写公开 GitHub 仓库的 owner/repo。应用按需下载该仓库 main 分支 extensions 下的 index.json 和包，并校验 SHA-256。留空切回本地与官方目录。更新需要原签名密钥、更高版本和新的目标授权。不会自动更新。
+- 「会话概览」是最小的 Rust 插件示例。参见[插件开发指南](https://github.com/Xiao-Yang6666/TernTTY-Plugins/blob/main/plugins/README.md)和[外观包说明](../extensions/README.md)。
 
 ### 日志检测
 
@@ -103,7 +104,7 @@ npm ci
 npm run build
 node --test tests/extensions.test.mjs
 node tests/ui.mjs
-npm run plugins:test
+python -B tests/docker_logs.py
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 cargo build --release --locked
@@ -111,15 +112,28 @@ cargo build --release --locked
 
 运行 target/release/terntty.exe。将 extensions 复制到程序旁可启用离线目录。编译主程序不需要编译插件。开发时可用 npm run dev。调试构建使用独立的数据目录及本机 MCP 端口。界面测试使用已安装的 Edge 和模拟事件。Windows 上运行 `npm run build` 后可用 `cargo test --release native_plugin_window -- --ignored` 在临时数据库中验证隐藏的原生窗口及插件加载。默认测试不访问远端，标记为 ignored 的集成测试需要另行指定授权测试环境。
 
+## 版本更新
+
+启动 5 秒后和运行期间每隔 24 小时检查 GitHub 正式版。状态栏出现更新提示，点「稍后」可以继续工作。在「设置 → 通用」可关闭自动检查或手动检查。打开插件中心优先显示本地包，启用检查时再读取官方目录，24 小时内复用结果。点击刷新可主动查询。自定义仓库需手动选择。功能插件升级核对 ID、签名指纹和版本，重新选择设备与 MCP 权限。主题与组件支持可选的三段式 version，无版本包不作为更新推送。
+
+客户端验证发行签名与目标文件 SHA-256。Windows 安装版下载后，确认安装会断开连接并重启，未保存的编辑会阻止升级。绿色版、macOS 和 Linux 将文件保存到下载目录，需手动安装。缺少签名清单时只提供发行页入口。
+
 ## 发行包构建
 
 在各平台执行 npm ci、npm run build 和 cargo build --release --locked，再运行对应脚本。Linux 构建需要 libwebkit2gtk-4.1-dev、libayatana-appindicator3-dev、libdbus-1-dev。Windows 需要 PowerShell 7 和 NSIS 3。macOS 需要 Xcode 命令行工具。
 
-- Windows 使用 `./packaging/windows.ps1` 生成安装器、绿色版、插件 SDK 和源码包。
+- Windows 使用 `./packaging/windows.ps1` 生成安装器、绿色版和源码包。
 - 打包后可运行 `./packaging/test-upgrade.ps1`，用临时目录和模拟进程验证安装目录复用、旧进程退出和绿色版保护。
 - Linux 使用 `bash packaging/linux.sh` 生成 DEB。
 - macOS 使用 `bash packaging/macos.sh` 生成当前架构 DMG。缺少开发证书默认使用临时签名，公开发布前需配置 APPLE_SIGN_IDENTITY 和 APPLE_NOTARY_PROFILE 并完成公证。Windows 安装器也需要发布者另行签名。
 - .github/workflows/release.yml 可手工触发多平台构建，默认只产出构建附件。勾选 draft 后，仅 main 分支的全部安装包及校验通过才会生成草稿，核对后手动发布。不要把本地配置和签名私钥放进仓库。
+
+### 发布 OTA
+
+从已审核的 Actions 草稿下载全部五个平台包和 SHA256SUMS.txt 到独立目录。核实构建提交、版本和产物来源。在相同版本的本地工作区将 TERN_SIGNING_KEY 指向仓库外的发行密钥，执行下列命令。脚本核对每个文件，使用独立的桌面更新消息前缀签名。将生成的 update.json 上传至同一草稿后再发布。任何文件有变化都需重新核验和签名。
+
+    node packaging/sign-update.mjs <目录>
+    node packaging/sign-update.mjs <目录> --verify
 
 ## 项目结构
 
@@ -127,7 +141,7 @@ cargo build --release --locked
 - src/plugins.rs 管理功能插件的签名、安装、权限、来源与 Wasm 运行时。
 - src/providers.rs 提供受限的只读数据采集和手动扫描接口。
 - src/plugin_mcp.rs 校验插件工具声明、生成参数定义并核对逐设备授权。
-- plugins/ 是独立的 Rust 工作区，包含 SDK、Docker 容器、日志检测、病毒扫描、会话概览示例和签名工具。
+- [TernTTY-Plugins](https://github.com/Xiao-Yang6666/TernTTY-Plugins) 是独立的 Rust 工作区，包含 SDK、Docker 容器、日志检测、病毒扫描、会话概览示例和签名工具。
 - src/terminal.rs 与 src/ssh.rs 管理 ConPTY 及系统 OpenSSH。
 - src/workspace.rs 管理会话关联的指标和端口转发。
 - src/sftp.rs 处理目录、文档版本校验和文件传输。ui/document.js 和 ui/editor.js 提供按需加载的文档编辑器。

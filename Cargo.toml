@@ -1,11 +1,10 @@
 [workspace]
 members = ["crates/backup"]
-exclude = ["plugins"]
 resolver = "3"
 
 [package]
 name = "terntty"
-version = "0.6.4"
+version = "0.6.5"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/Xiao-Yang6666/TernTTY"
