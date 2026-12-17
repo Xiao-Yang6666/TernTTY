@@ -11,7 +11,7 @@ $owner = $bystander = $child = $peer = $null
 $key='HKCU:\Software\TernTTY\InstallerLayoutTest'
 if(Test-Path -LiteralPath $key){ throw 'Layout test key in use' }
 $stage=New-Item -ItemType Directory -Path ("target\test-nsis-"+[Guid]::NewGuid())
-$dir=(New-Item -ItemType Directory -Path "$stage\中文 install test").FullName
+$dir=(New-Item -ItemType Directory -Path "$stage\中文 🧪 install test").FullName
 $other=(New-Item -ItemType Directory -Path "$stage\other").FullName
 $exe=Join-Path $dir 'TernTTY.exe'
 # These fixtures only wait. No terminal, SSH connection or user data is involved.
@@ -25,8 +25,9 @@ fn main() {
            std::thread::sleep(std::time::Duration::from_secs(60));
        }
 }
-'@ | rustc - -o "$exe"
+'@ | rustc - -o "$stage\fixture.exe"
 if ($LASTEXITCODE){throw "fixture failed"}
+Copy-Item -LiteralPath "$stage\fixture.exe" -Destination $exe
 Copy-Item -LiteralPath $exe -Destination $other
 Copy-Item -LiteralPath $exe -Destination "$dir\ssh.exe"
 Copy-Item -LiteralPath $exe -Destination "$other\ssh.exe"
@@ -60,13 +61,45 @@ try{
     if ($p.ExitCode -ne 0 -or !$owner.HasExited -or $bystander.HasExited -or (Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash target/release/terntty.exe).Hash){throw 'upgrade test failed'}
     "Child exited=$($child.HasExited); peer still alive=$(!$peer.HasExited)"
     if(!$child.HasExited -or $peer.HasExited){throw 'Child process check failed'}
-    $shell=New-Object -ComObject WScript.Shell
+    # WScript.Shell silently returns an empty target if the link path cannot
+    # round-trip through the runner's ANSI code page. Load and read in UTF-16.
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
+
+public static class TernLinkReader {
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellLinkW {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path,
+                     int capacity, IntPtr findData, uint flags);
+    }
+
+    public static string Target(string path) {
+        object link = Activator.CreateInstance(Type.GetTypeFromCLSID(
+            new Guid("00021401-0000-0000-C000-000000000046")));
+        try {
+            ((IPersistFile)link).Load(path, 0);
+            var result = new StringBuilder(32768);
+            ((IShellLinkW)link).GetPath(result, result.Capacity, IntPtr.Zero, 4);
+            return result.ToString();
+        } finally {
+            Marshal.FinalReleaseComObject(link);
+        }
+    }
+}
+'@
     function Test-LayoutOptions([bool]$desktop,[string]$run){
         foreach($link in @("Menu","Desktop")){
             $path="$dir\$link.lnk"
             if($link -eq "Desktop" -and !$desktop){
                 if(Test-Path -LiteralPath $path){throw 'Unexpected desktop shortcut'}
-            }elseif($shell.CreateShortcut($path).TargetPath -ne $exe){throw "Invalid $link shortcut"}
+            }else{
+                $actual=[TernLinkReader]::Target($path)
+                if($actual -ne $exe){throw "Invalid $link shortcut, expected '$exe', got '$actual'"}
+            }
         }
         if([string](Get-ItemProperty -LiteralPath $key).TernTTY -ne $run){throw 'Unexpected startup registration'}
     }
@@ -100,7 +133,7 @@ try{
         if($old -notlike '0.6.5*'){throw 'Invalid upgrade baseline'}
         Invoke-LayoutTest '/UPDATE'
         if((Get-FileHash -LiteralPath "$fresh\TernTTY.exe").Hash -ne (Get-FileHash target/release/terntty.exe).Hash){throw '0.6.5 upgrade failed'}
-        if($shell.CreateShortcut("$fresh\Desktop.lnk").TargetPath -ne "$fresh\TernTTY.exe"){throw 'Desktop shortcut lost during upgrade'}
+        if([TernLinkReader]::Target("$fresh\Desktop.lnk") -ne "$fresh\TernTTY.exe"){throw 'Desktop shortcut lost during upgrade'}
         'Previous 0.6.5 executable replaced in isolated directory'
     }
     $portable=New-Item -ItemType Directory -Path "$other\portable-data"
