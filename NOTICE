@@ -2,7 +2,7 @@ TernTTY
 Copyright 2026 TernTTY contributors
 https://github.com/Xiao-Yang6666/TernTTY
 
-TernTTY is licensed under the Apache License, Version 2.0.
+TernTTY is licensed under the MIT + NO CLAUDE License (MITNC-1.0). See LICENSE.
 Third-party components remain under their respective licenses.
 These include Tauri, xterm.js, Lucide, SQLite, Wasmi, ring, RustCrypto, Zstandard,
 CodeMirror, Lezer and markdown-it.

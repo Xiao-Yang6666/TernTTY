@@ -5,7 +5,7 @@
   <p>
     <a href="https://github.com/Xiao-Yang6666/TernTTY/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Xiao-Yang6666/TernTTY?style=flat-square&color=37b898&label=download"></a>
     <a href="https://github.com/Xiao-Yang6666/TernTTY/actions/workflows/release.yml"><img alt="Desktop build" src="https://img.shields.io/github/actions/workflow/status/Xiao-Yang6666/TernTTY/release.yml?style=flat-square&label=desktop"></a>
-    <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/license-Apache--2.0-7e8cda?style=flat-square"></a>
+    <a href="LICENSE"><img alt="MITNC-1.0" src="https://img.shields.io/badge/license-MITNC--1.0-red?style=flat-square"></a>
     <img alt="Rust and Tauri" src="https://img.shields.io/badge/Rust-Tauri_2-303743?style=flat-square&logo=rust">
   </p>
   <p>简体中文 · <a href="README.en.md">English</a></p>
@@ -92,4 +92,4 @@ npm run dev
 
 想贡献一个配色、状态栏组件或插件？从[外观扩展格式](extensions/README.md)、[Rust 插件示例](https://github.com/Xiao-Yang6666/TernTTY-Plugins/tree/main/plugins/overview)和[贡献指南](CONTRIBUTING.md)开始。
 
-[版本记录](CHANGELOG.md) · [安全反馈](SECURITY.md) · [Apache-2.0](LICENSE)
+[版本记录](CHANGELOG.md) · [安全反馈](SECURITY.md) · [MITNC-1.0](LICENSE)

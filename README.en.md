@@ -5,7 +5,7 @@
   <p>
     <a href="https://github.com/Xiao-Yang6666/TernTTY/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Xiao-Yang6666/TernTTY?style=flat-square&color=37b898&label=download"></a>
     <a href="https://github.com/Xiao-Yang6666/TernTTY/actions/workflows/release.yml"><img alt="Desktop build" src="https://img.shields.io/github/actions/workflow/status/Xiao-Yang6666/TernTTY/release.yml?style=flat-square&label=desktop"></a>
-    <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/license-Apache--2.0-7e8cda?style=flat-square"></a>
+    <a href="LICENSE"><img alt="MITNC-1.0" src="https://img.shields.io/badge/license-MITNC--1.0-red?style=flat-square"></a>
     <img alt="Rust and Tauri" src="https://img.shields.io/badge/Rust-Tauri_2-303743?style=flat-square&logo=rust">
   </p>
   <p><a href="README.md">简体中文</a> · English</p>
@@ -58,4 +58,4 @@ Encrypted backups support local storage, WebDAV, OneDrive, Google Drive, GitHub 
 
 ## Develop
 
-Install stable Rust, Node.js 22 and [platform dependencies](docs/guide.md#发行包构建), then run `npm ci` and `npm run dev`. See [contributing](CONTRIBUTING.md), [plugin examples](https://github.com/Xiao-Yang6666/TernTTY-Plugins/tree/main/plugins/overview), [security](SECURITY.md) and [Apache-2.0](LICENSE).
+Install stable Rust, Node.js 22 and [platform dependencies](docs/guide.md#发行包构建), then run `npm ci` and `npm run dev`. See [contributing](CONTRIBUTING.md), [plugin examples](https://github.com/Xiao-Yang6666/TernTTY-Plugins/tree/main/plugins/overview), [security](SECURITY.md) and [MITNC-1.0](LICENSE).

@@ -26,4 +26,4 @@ The UI suite (`node tests/ui.mjs`) uses Microsoft Edge with a mock backend. Run 
 
 Explain the user-visible change, list the platforms tested and include a regression test when practical. Keep personal paths, tokens, SSH configuration, actual hostnames, backup archives and generated build directories out of commits. For confidential reports see [SECURITY.md](SECURITY.md).
 
-Contributions are under [Apache-2.0](LICENSE).
+Contributions are under [MITNC-1.0](LICENSE).
