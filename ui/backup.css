@@ -170,3 +170,26 @@
 #backup-form input[type='checkbox'] {
   width: auto;
 }
+#backup-review .danger {
+  color: var(--red);
+}
+#backup-review.replace-review label {
+  display: grid;
+  padding: 0;
+}
+.restore-counts {
+  width: 100%;
+  border-collapse: collapse;
+}
+.restore-counts :is(th, td) {
+  border-bottom: 1px solid var(--stroke);
+  padding: 7px 10px;
+  text-align: start;
+}
+#credential-wizard {
+  display: grid;
+  gap: 10px;
+}
+#credential-wizard p {
+  color: var(--muted);
+}

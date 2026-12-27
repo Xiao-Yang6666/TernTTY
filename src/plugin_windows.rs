@@ -104,13 +104,13 @@ fn context(app: &AppHandle, plugin: &str, revision: &str, id: Option<&str>) -> R
     let hub = app.state::<Hub>();
     let db = &hub.lock().unwrap().db;
     let info = plugins::window_info(db, plugin, revision, target.as_ref())?;
-    let (name, access) = match target {
+    let (name, access, ui_access) = match target {
         Some(d) => {
             let current = db.device(&d.id)?.0;
-            (current.name, Some(current.access))
+            (current.name, Some(current.access), Some(current.ui_access))
         }
-        None if info["scope"] == "local" => ("本机".into(), None),
-        None => ("当前窗口".into(), None),
+        None if info["scope"] == "local" => ("本机".into(), None, None),
+        None => ("当前窗口".into(), None, None),
     };
     let prefs: Value = db
         .get("prefs")?
@@ -126,7 +126,8 @@ fn context(app: &AppHandle, plugin: &str, revision: &str, id: Option<&str>) -> R
             .unwrap_or(&prefs[key])
     };
     Ok(json!({
-       "tool":info,"id":id,"name":name,"access":access,"total":total,
+       "tool":info,"id":id,"name":name,"access":access,
+       "uiAccess":ui_access,"total":total,
        "theme":theme("theme"),"followSystem":prefs["followSystem"]==true,
        "lightTheme":theme("lightTheme"),"darkTheme":theme("darkTheme")
     }))

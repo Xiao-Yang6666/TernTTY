@@ -1,6 +1,6 @@
 import { t } from './locale.js';
-import { getCurrentWindow } from '@tauri-apps/api/window';
-import { UserAttentionType } from '@tauri-apps/api/window';
+import './mcp-access.css';
+import { getCurrentWindow, UserAttentionType } from '@tauri-apps/api/window';
 import {
   $,
   $$,
@@ -16,28 +16,44 @@ import {
   toast,
   run,
   access,
+  uiAccess,
   modes,
   panel,
   confirmAction,
   time,
+  copyText,
 } from './common.js';
 import { reload, render, renderBar, renderStatus } from './app.js';
+import { environmentBadge } from './devices.js';
+
+export function approvalTtl() {
+  const value = app.prefs.approvalTtl;
+  return Number.isInteger(value) && value >= 30 && value <= 300 ? value : 90;
+}
 export function editPolicy(dev) {
   const selected = new Set(dev.allow);
   const template = app.allow || [];
+  const currentUiAccess = dev.ui_access || 'write';
   dialog(
-    '智能体权限 · ' + dev.name,
+    '设备权限 · ' + dev.name,
     `
     <section class="formsection" id="policy">
-      <label>设备权限上限 · MCP 与 Docker 管理</label>${segmented('access', dev.access, access)}
-      <small>只读允许查询，读写增加目录和文本写入，全部增加 MCP 服务管理。已授权的 Docker 插件在读写或全部时可手动确认启停容器。</small>
-      <label>审批模式</label>${segmented('mode', dev.mode, modes)}
-      <small id="mode-help"></small>
-      ${field('MCP 文件根目录', 'root', dev.root, '如 /srv/app，留空关闭文件工具')}
-      <details><summary>内置命令 · 自动允许清单</summary><p>帮我审批模式下，勾选的查询自动执行，其余查询逐次确认。留空使用全部内置查询。Docker 日志可能包含敏感信息，默认取末尾 200 行，支持 --tail 1–1000、--since 5m 和 --timestamps。</p>
-        <div class="templates">${template.map((cmd) => `<label class="check"><input type="checkbox" name="allow" value="${esc(cmd)}" ${selected.has(cmd) ? 'checked' : ''}>${esc(cmd)}</label>`).join('')}</div></details>
-      <label>规则试算 · 仅预览</label>
-      <div class="line"><input id="sample" value="uptime">${btn('try', 'Play', '试算', '试算')}</div><small id="verdict"></small>
+      <div class="policy-group">
+        <div class="line"><strong>页面手动权限</strong><small class="push">本机桌面界面 · 与 MCP 隔离</small></div>
+        <label>页面操作级别</label>${segmented('ui_access', currentUiAccess, uiAccess)}
+        <small id="ui-access-help"></small>
+      </div>
+      <div class="policy-group">
+        <div class="line"><strong>MCP 智能体权限</strong><small class="push">仅约束外部 AI / MCP 调用</small></div>
+        <label>MCP 访问级别</label>${segmented('access', dev.access, access)}
+        <label>审批模式</label>${segmented('mode', dev.mode, modes)}
+        <small id="mode-help"></small>
+        ${field('MCP 文件根目录', 'root', dev.root, '如 /srv/app，留空关闭文件工具')}
+        <details><summary>内置命令 · 自动允许清单</summary><p>帮我审批模式下，勾选的查询自动执行，其余查询逐次确认。留空使用全部内置查询。Docker 日志可能包含敏感信息，默认取末尾 200 行，支持 --tail 1–1000、--since 5m 和 --timestamps。</p>
+          <div class="templates">${template.map((cmd) => `<label class="check"><input type="checkbox" name="allow" value="${esc(cmd)}" ${selected.has(cmd) ? 'checked' : ''}>${esc(cmd)}</label>`).join('')}</div></details>
+        <label>MCP 规则试算 · 仅预览</label>
+        <div class="line"><input id="sample" value="uptime">${btn('try', 'Play', '试算', '试算')}</div><small id="verdict"></small>
+      </div>
     </section>
   `,
     '保存权限',
@@ -50,6 +66,7 @@ export function editPolicy(dev) {
   function collect(form) {
     return {
       ...dev,
+      ui_access: form.get('ui_access'),
       mode: form.get('mode'),
       access: form.get('access'),
       root: form.get('root').trim(),
@@ -58,9 +75,14 @@ export function editPolicy(dev) {
   }
   const help = () => {
     const form = new FormData($('form', modal));
+    $('#ui-access-help').textContent = {
+      read: '本机页面及已安装插件仅允许只读查看，禁止执行写入、启停等变更操作。',
+      write: '允许在本机页面手动执行读写与状态变更操作（高风险操作执行前仍需确认）。',
+      all: '开放全部页面手动能力，允许已安装插件在单独授权后使用交互式终端等高级功能。',
+    }[form.get('ui_access')];
     $('#mode-help').textContent = {
-      full: '即使完全访问也受设备权限、授权路径和命令模板限制。覆盖文件和服务变更始终确认。',
-      ask: '每次操作均需本人批准一次，90 秒未处理自动拒绝。',
+      full: '即使完全访问也受设备 MCP 权限、授权路径和命令模板限制。覆盖文件和服务变更始终确认。',
+      ask: '每次操作均需本人批准一次，' + approvalTtl() + ' 秒未处理自动拒绝。',
       auto: '自动允许内置查询。写入、服务变更和未自动允许的查询由你确认。',
     }[form.get('mode')];
     $('#verdict').textContent = '';
@@ -89,12 +111,12 @@ export function setupSearch() {
   const input = $('#setting-search');
   const words = {
     general:
-      '语言 缩放 高对比度 更新 开机 自启 启动 重连 引导 终端 快捷键 诊断 补全 文件 隧道 性能 startup update keyboard',
+      '语言 缩放 高对比度 更新 开机 自启 启动 重连 引导 终端 快捷键 诊断 补全 文件 隧道 性能 审批 通知 等待时间 startup update keyboard',
     appearance: '主题 字体 配色 自动深色 外观 命令行 光标 美化 theme font dark',
     extensions: '插件 安装 Docker plugin',
     commands: '命令 补全 本地 shell',
     backup: '备份 云盘 加密 恢复 定时 WebDAV Github Gitee Google Microsoft backup',
-    connect: 'MCP 接入 令牌 端口 HTTP stdio token',
+    connect: 'MCP 接入 令牌 密钥 秘钥 端口 HTTP stdio token key TernDock',
     policy: '内置 规则 允许 审批 过滤 policy',
     audit: '操作 历史 审核 记录 audit',
   };
@@ -139,6 +161,53 @@ function switcher() {
     app.enabled ? 'danger' : 'primary',
   );
 }
+// Keep credentials out of snapshots, page markup and notifications.
+let disclosure = 0;
+let hideTimer;
+export function hideMcpToken() {
+  disclosure++;
+  clearTimeout(hideTimer);
+  const field = $('#mcp-token');
+  if (!field) return;
+  field.value = '';
+  const button = $('[data-act=reveal-token]');
+  button.textContent = t('查看令牌');
+  button.title = button.textContent;
+  button.setAttribute('aria-label', button.title);
+  button.setAttribute('aria-pressed', 'false');
+  button.disabled = false;
+}
+window.addEventListener('blur', hideMcpToken);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hideMcpToken();
+});
+async function tokenAction(copy) {
+  const field = $('#mcp-token');
+  if (!field || app.error) return;
+  if (!copy && field.value) return hideMcpToken();
+  const current = disclosure;
+  const button = $(copy ? '[data-act=copy-token]' : '[data-act=reveal-token]');
+  button.disabled = true;
+  try {
+    const config = await call('config', { type: 'stdio' });
+    if (!field.isConnected || current !== disclosure || document.hidden) return;
+    const token = config?.mcpServers?.terntty?.env?.SSH_AS_TOKEN;
+    if (typeof token !== 'string' || !token) throw Error(t('令牌不可用，请检查 MCP 服务状态'));
+    if (copy) {
+      hideMcpToken();
+      await copyText(token, '已复制 MCP 令牌，可粘贴到 TernDock');
+      return;
+    }
+    field.value = token;
+    button.textContent = t('隐藏令牌');
+    button.title = button.textContent;
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-pressed', 'true');
+    hideTimer = setTimeout(hideMcpToken, 20000);
+  } finally {
+    button.disabled = false;
+  }
+}
 export async function securityContent() {
   const el = $('#security-content');
   if (!el) return;
@@ -155,11 +224,20 @@ export async function securityContent() {
     el.innerHTML = `<div class="block">
       <div class="line"><div class="tile mint">${icon('PlugZap', 22)}</div><div><h3>本机 MCP 服务</h3><small>${esc(app.endpoint)}</small></div><span class="push tag ${app.enabled ? 'read' : 'off'}">${app.error ? '异常' : app.enabled ? '已启用' : '已暂停'}</span></div>
       ${app.error ? `<p class="danger">${esc(app.error)}</p>` : '<p>智能体使用同一份设备清单，所有请求都经过设备策略和审批。仅授权选中的设备。这里仅改变当前状态，启动行为请在通用中设置。</p>'}
-      <div class="line">${btn('copy-stdio', 'Copy', '复制 stdio 配置', '复制 stdio 配置')}${btn('copy-http', 'Copy', '复制 HTTP 配置', '复制 HTTP 配置')}${btn('rotate', 'RefreshCw', '重置令牌', '重置令牌', 'push')}</div>
-      <small>复制内容包含本机访问令牌，重置后需更新智能体配置。</small>
+      ${app.error ? '' : `<section class="mcp-access">
+        <label for="mcp-token">${t('MCP 访问令牌')}</label>
+        <div class="line">
+          <input id="mcp-token" type="text" readonly autocomplete="off" spellcheck="false" placeholder="••••••••••••••••••••••••" aria-describedby="mcp-token-tip">
+          ${btn('reveal-token', null, '查看令牌', '查看令牌')}
+          ${btn('copy-token', 'Copy', '复制令牌', '复制令牌', 'primary')}
+        </div>
+        <small id="mcp-token-tip">${t('连接 TernDock 可直接复制令牌。查看后 20 秒或切换窗口时自动隐藏。')}</small>
+      </section>
+      <div class="line mcp-actions">${btn('copy-stdio', 'Copy', '复制 stdio 配置', '复制 stdio 配置')}${btn('copy-http', 'Copy', '复制 HTTP 配置', '复制 HTTP 配置')}${btn('rotate', 'RefreshCw', '重置令牌', '重置令牌', 'push')}</div>
+      <small>${t('配置包含访问令牌，请勿分享。重置后需重新连接所有客户端。')}</small>`}
     </div>
     <div class="section-title"><h3>已授权 ${enabled.length} 台设备</h3></div>
-    <p>在首页将鼠标移到设备上，点击盾牌图标即可设置访问范围和审批方式。</p>
+    <p>在首页将鼠标移到设备上，点击盾牌图标即可分别设置页面手动权限和 MCP 智能体权限。</p>
     ${
       pluginTools.length
         ? `<div class="block"><h3>插件工具</h3>
@@ -167,11 +245,13 @@ export async function securityContent() {
     <small>在插件中心的「已安装 → … → 管理权限」中逐台授权。授权变动后请刷新智能体工具列表。</small></div>`
         : ''
     }`;
+    $('#mcp-token', el)?.addEventListener('focus', (e) => e.target.select());
+    hideMcpToken();
   } else if (app.security === 'policy') {
     el.innerHTML = `<div class="block"><h3>设备权限始终优先</h3><p>即使智能体选择完全访问，也只可使用本机开放的内置命令和文件工具。系统管理、脚本和复合命令默认拦截。人工终端独立使用。</p>
       <details><summary>查看全部内置命令</summary><p>只读查询</p><div class="chips">${[...app.allow, 'systemctl status/is-active/is-enabled <服务名>'].map((cmd) => `<code>${esc(cmd)}</code>`).join('')}</div>
       <p>服务变更 · 全部权限并确认一次</p><div class="chips">${app.manage.map((cmd) => `<code>${cmd} &lt;服务名&gt;</code>`).join('')}</div></details></div>
-      <p class="padded">单台设备的权限和命令试算位于首页设备行的「智能体权限」。</p>`;
+      <p class="padded">单台设备的权限和命令试算位于首页设备行的「设备权限」。</p>`;
   } else {
     const logs = await call('audit');
     el.innerHTML = `<div class="line"><input id="filter-log" placeholder="筛选设备、动作或结果">${btn('sec-audit', 'RefreshCw', '刷新')}${btn('export-log', 'Download', '导出最近 300 条', '导出')}</div><div id="logs"></div>`;
@@ -189,10 +269,7 @@ export async function securityContent() {
     $('#filter-log').oninput = draw;
     draw();
     $('[data-act=export-log]', el).onclick = () =>
-      run(async () => {
-        await navigator.clipboard.writeText(JSON.stringify(logs, null, 2));
-        toast('已复制 JSON 记录');
-      });
+      copyText(JSON.stringify(logs, null, 2), '已复制 JSON 记录');
   }
 }
 export async function securityAction(action, id) {
@@ -203,6 +280,8 @@ export async function securityAction(action, id) {
     return;
   }
 
+  if (action === 'copy-token' || action === 'reveal-token') return tokenAction(action === 'copy-token');
+  if (action === 'toggle' || action === 'rotate') hideMcpToken();
   if (action === 'rotate')
     confirmAction('重置接入令牌', '所有旧配置立即失效，待审批请求将取消。', async () => {
       await call('toggle', { enabled: app.enabled, rotate: true });
@@ -215,73 +294,189 @@ export async function securityAction(action, id) {
   }
   if (action.startsWith('copy-')) {
     const data = await call('config', { type: action.slice(5) });
-    await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
-    toast('已复制接入配置');
+    await copyText(JSON.stringify(data, null, 2), '已复制接入配置');
   }
   if (['approve', 'reject'].includes(action)) {
-    await call('respond', { id, approve: action === 'approve' });
-    await poll();
+    const item = app.queue.find((item) => String(item.id) === id);
+    if (responding.has(id) || resolved.has(id) || !item || !remaining(item.expires)) {
+      countdown();
+      return;
+    }
+    responding.add(id);
+    countdown();
+    try {
+      await call('respond', { id, approve: action === 'approve' });
+      resolved.add(id);
+      await poll();
+    } finally {
+      responding.delete(id);
+      countdown();
+    }
   }
 }
+const riskNames = { query: '只读查询', change: '写入变更', service: '服务变更', overwrite: '覆盖文件' };
+const environmentNames = { dev: '开发', test: '测试', prod: '生产' };
+const riskName = (item) => Object.hasOwn(riskNames, item.risk) ? riskNames[item.risk] : '风险未知，请仔细核对';
+const environmentName = (item) => Object.hasOwn(environmentNames, item.environment)
+  ? environmentNames[item.environment] : '环境未标记';
+const remaining = (expires) =>
+  Number.isFinite(Number(expires)) ? Math.max(0, Number(expires) - Math.floor(Date.now() / 1000)) : 0;
+const responding = new Set();
+const resolved = new Set();
+const notified = new Set();
+let countdownTimer, queueRoot, pendingOpen, polling;
+const queueObserver = new MutationObserver(() => {
+  if (queueRoot && !queueIsOpen()) stopCountdown();
+});
+const queueIsOpen = () =>
+  queueRoot?.isConnected && !queueRoot.closest('[hidden]') && !queueRoot.closest('dialog:not([open])');
+
+function approvalCard(item) {
+  const action = item.action?.action || item.action;
+  const prod = item.environment === 'prod';
+  return `<section class="approval" data-id="${esc(item.id)}" tabindex="-1">
+      <div class="line">${icon('Bot')}<strong>MCP</strong>${environmentBadge(item)}
+        <small class="approval-risk">${riskName(item)}</small><small class="push approval-expiry" data-expiry="${esc(item.expires)}"></small></div>
+      ${prod ? '<p class="approval-prod-warning"><strong>生产环境</strong> · 批准前请核对设备、操作与影响。</p>' : ''}
+      <h3>${esc(item.device)}</h3><small>${esc(item.host)} · ${access[item.access] || '权限未知'} · ${modes[item.mode] || '模式未知'}</small>
+      <pre>${esc(item.summary)}</pre>
+      ${action?.path ? `<p class="break">路径 ${esc(action.path)}</p>` : ''}
+      ${action?.kind === 'write' ? `<pre>${esc(action.content)}</pre>` : ''}
+      <p class="break">${esc(item.reason)}</p>
+      <div class="line">${btn('reject', 'X', '拒绝', '拒绝')}${btn('approve', 'Check', '批准一次', '批准一次', prod ? 'danger approval-prod-button' : 'primary')}</div>
+    </section>`;
+}
 export function queuePanel() {
+  if (modal.open && !modal.classList.contains('home-queue')) return;
   const title = '待审批 · ' + app.queue.length;
   const body = `<div class="queue">${
     app.queue
-      .map(
-        (item) => `<section class="approval" data-id="${item.id}">
-      <div class="line">${icon('Bot')}<strong>MCP</strong><small class="push" data-expiry="${item.expires}"></small></div>
-      <h3>${esc(item.device)}</h3><small>${esc(item.host)} · ${access[item.access]} · ${modes[item.mode]}</small>
-      <pre>${esc(item.summary)}</pre>${(item.action.action || item.action).kind === 'write' ? `<pre>${esc((item.action.action || item.action).content)}</pre>` : ''}
-      <p>${esc(item.reason)}</p><div class="line">${btn('reject', 'X', '拒绝', '拒绝')}${btn('approve', 'Check', '批准一次', '批准一次', 'primary')}</div>
-    </section>`,
-      )
+      .map(approvalCard)
       .join('') || `<div class="empty">${icon('Inbox', 32)}<p>没有待审批的请求</p></div>`
   }</div>`;
-  if (app.page === 'home') {
+  if (app.page !== 'term' || modal.matches('.home-queue[open]')) {
     modal.className = 'home-queue';
     modal.innerHTML =
       '<div class="heading"><h2>' + title + '</h2>' + btn('cancel', 'X', '关闭') + '</div>' + body;
-    if (!modal.open) {
-      modal.addEventListener(
-        'close',
-        () => {
-          if (modal.classList.contains('home-queue')) modal.replaceChildren();
-        },
-        { once: true },
-      );
-      modal.showModal();
-    }
+    if (!modal.open) modal.showModal();
+    startCountdown($('.queue', modal));
   } else {
     app.drawer = 'queue';
     panel(title, body);
+    app.cancelPanel = stopCountdown;
+    startCountdown($('#drawer .queue'));
   }
-  countdown();
 }
 function countdown() {
-  $$('[data-expiry]').forEach(
-    (el) =>
-      (el.textContent = Math.max(0, el.dataset.expiry - Math.floor(Date.now() / 1000)) + ' 秒'),
-  );
-}
-let polling = false;
-export async function poll() {
-  if (polling) return;
-  polling = true;
-  try {
-    const queue = await call('queue');
-    if (app.queue.map((q) => q.id).join() !== queue.map((q) => q.id).join()) {
-      const added = queue.some((q) => !app.queue.some((old) => q.id === old.id));
-      app.queue = queue;
-      renderBar();
-      renderStatus();
-      if (app.drawer === 'queue' || modal.matches('.home-queue[open]')) queuePanel();
-      if (added) {
-        toast('有新的智能体操作等待审批');
-        await getCurrentWindow().requestUserAttention(UserAttentionType.Critical);
-      }
-    }
-    countdown();
-  } finally {
-    polling = false;
+  if (!queueIsOpen()) return stopCountdown();
+  for (const el of $$('[data-expiry]', queueRoot)) {
+    const seconds = remaining(el.dataset.expiry);
+    const label = seconds ? seconds + ' 秒' : '已超时';
+    if (el.textContent !== label) el.textContent = label;
+    el.classList.toggle('danger', seconds <= 15);
+    const card = el.closest('.approval');
+    const disabled = !seconds || responding.has(card.dataset.id) || resolved.has(card.dataset.id);
+    for (const button of $$('button', card)) button.disabled = disabled;
   }
+}
+function stopCountdown() {
+  clearInterval(countdownTimer);
+  countdownTimer = null;
+  queueRoot = null;
+  queueObserver.disconnect();
+}
+function startCountdown(root) {
+  stopCountdown();
+  queueRoot = root;
+  queueObserver.observe(root.parentElement, { childList: true, attributes: true, attributeFilter: ['hidden', 'open'] });
+  countdown();
+  if (queueRoot) countdownTimer = setInterval(countdown, 1000);
+}
+window.addEventListener('focus', countdown);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) countdown();
+});
+window.addEventListener('pagehide', stopCountdown);
+modal.addEventListener('close', () => {
+  if (!modal.open && modal.classList.contains('home-queue')) {
+    stopCountdown();
+    modal.replaceChildren();
+  }
+  if (pendingOpen && !modal.open) run(() => openApprovals(pendingOpen.id));
+});
+
+export async function openApprovals(id) {
+  const intent = { id };
+  pendingOpen = intent;
+  if (polling) await polling;
+  await poll();
+  if (pendingOpen !== intent) return;
+  if (modal.open && !modal.classList.contains('home-queue')) {
+    toast('请先完成或关闭当前窗口，待审批列表随后打开');
+    return;
+  }
+  pendingOpen = null;
+  queuePanel();
+  const item = app.queue.find((item) => String(item.id) === String(id) && remaining(item.expires));
+  if (!item || id == null || !queueRoot) return;
+  const card = $$('.approval', queueRoot).find((el) => el.dataset.id === String(id));
+  card?.scrollIntoView({ block: 'nearest' });
+  card?.focus({ preventScroll: true });
+}
+
+const notificationFallback = '系统通知不可用，仍可通过应用或托盘查看待审批请求';
+export async function enableApprovalNotifications() {
+  if (app.platform === 'windows') {
+    toast('Windows 通过系统托盘发送审批通知');
+    return;
+  }
+  try {
+    if (typeof Notification !== 'undefined') {
+      const permission = Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission();
+      if (permission === 'granted') return toast('已启用系统审批通知');
+    }
+  } catch {}
+  toast(notificationFallback);
+}
+function notifyApprovals(items) {
+  toast('有新的智能体操作等待审批');
+  try {
+    void getCurrentWindow().requestUserAttention(UserAttentionType.Critical).catch(() => {});
+  } catch {}
+  if (app.platform === 'windows' || typeof Notification !== 'function') return;
+  try {
+    if (Notification.permission !== 'granted') return;
+    const metadata = [...new Set(items.map((item) =>
+      environmentName(item) + ' · ' + riskName(item)))];
+    const notice = new Notification('TernTTY · 待审批', {
+      body: items.length + ' 项请求 · ' + metadata.join('；'),
+    });
+    notice.onclick = () => {
+      notice.close();
+      run(() => call('show_approvals', { id: items[0].id }));
+    };
+  } catch {}
+}
+export function poll() {
+  if (!polling) {
+    polling = call('queue').then((queue) => {
+      const live = new Set(queue.map((item) => String(item.id)));
+      for (const id of resolved) if (!live.has(id)) resolved.delete(id);
+      if (JSON.stringify(app.queue) !== JSON.stringify(queue)) {
+        app.queue = queue;
+        renderBar();
+        renderStatus();
+        if (app.drawer === 'queue' || modal.matches('.home-queue[open]')) queuePanel();
+      }
+      const added = queue.filter((item) => {
+        if (!remaining(item.expires) || notified.has(item.id)) return false;
+        notified.add(item.id);
+        return true;
+      });
+      if (added.length) notifyApprovals(added);
+    }).finally(() => { polling = null; });
+  }
+  return polling;
 }

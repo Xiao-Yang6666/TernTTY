@@ -307,6 +307,44 @@ fn load(db: &Store, id: &str) -> Result<Option<Installed>> {
         .map(|s| Ok(serde_json::from_str(&s)?))
         .transpose()
 }
+pub fn clear_device_scopes(db: &Store) -> Result<()> {
+    let mut stmt = db
+        .db
+        .prepare("SELECT key,value FROM settings WHERE key LIKE 'tool:%'")?;
+    let records = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (key, data) in records {
+        // Unreadable installations cannot authorize a device.
+        let Ok(mut item) = serde_json::from_str::<Installed>(&data) else {
+            continue;
+        };
+        let is_local = |scope: &String, binding: &String| {
+            binding.is_empty() && matches!(scope.as_str(), "local" | "window")
+        };
+        if item.mcp_scopes.is_empty()
+            && item.terminal_scopes.is_empty()
+            && item
+                .scopes
+                .iter()
+                .all(|(scope, binding)| is_local(scope, binding))
+        {
+            continue;
+        }
+        item.scopes
+            .retain(|scope, binding| is_local(scope, binding));
+        item.mcp_scopes.clear();
+        item.terminal_scopes.clear();
+        item.revision = uid();
+        db.db.execute(
+            "UPDATE settings SET value=? WHERE key=?",
+            [serde_json::to_string(&item)?, key],
+        )?;
+    }
+    Ok(())
+}
 pub fn list(db: &Store) -> Result<Vec<Value>> {
     let mut stmt = db
         .db
@@ -344,7 +382,7 @@ pub fn list(db: &Store) -> Result<Vec<Value>> {
                     .filter(|id| item.terminal_scopes.contains(**id)
                         && db
                             .device(id)
-                            .is_ok_and(|(d, _)| d.access == crate::store::Access::All))
+                            .is_ok_and(|(d, _)| d.ui_access == crate::store::UiAccess::All))
                     .collect::<Vec<_>>()
             );
             info["scopes"] = json!(ids);
@@ -447,8 +485,8 @@ fn change(db: &Store, c: Change, package: Option<Package>) -> Result<Vec<Value>>
             for id in &c.terminal_scopes {
                 ensure!(
                     item.scopes.contains_key(id)
-                        && db.device(id)?.0.access == crate::store::Access::All,
-                    "容器终端需要设备全部权限"
+                        && db.device(id)?.0.ui_access == crate::store::UiAccess::All,
+                    "容器终端需要设备页面手动权限为「全部」"
                 );
             }
         }
@@ -497,8 +535,15 @@ pub async fn plugin_manage(
     let id = c.id.clone();
     let result = {
         let mut backend = hub.lock().unwrap();
+        let tx = backend
+            .db
+            .db
+            .unchecked_transaction()
+            .map_err(anyhow::Error::from)
+            .map_err(err)?;
         let result = change(&backend.db, c, package).map_err(err)?;
-        backend.pending.retain(|_, p| p.info["plugin"] != id);
+        tx.commit().map_err(anyhow::Error::from).map_err(err)?;
+        backend.invalidate();
         result
     };
     crate::plugin_windows::plugin_changed(&app, &id);
@@ -674,7 +719,7 @@ async fn run_inner(
         let db = &hub.lock().unwrap().db;
         let current = db.device(&dev.id)?.0;
         ensure!(binding(&current) == binding(dev), "设备已更改");
-        op.check(&current.access)
+        op.check(&current.ui_access)
     };
     validate_docker()?;
     if let (Some(op), Some((dev, _))) = (&r.docker, &target) {
@@ -1145,6 +1190,174 @@ mod tests {
             None,
         )?;
         assert!(list(&db)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn ui_and_mcp_permissions_are_isolated() -> Result<()> {
+        use crate::{
+            docker::Operation,
+            policy::{self, Action, Decision},
+            store::{Access, Mode, UiAccess},
+        };
+        let db = Store::open(std::path::Path::new(":memory:"))?;
+        let ui_only = db.save(
+            Device {
+                name: "ui-only".into(),
+                host: "ui.example".into(),
+                access: Access::Off,
+                ui_access: UiAccess::All,
+                mode: Mode::Full,
+                ..Default::default()
+            },
+            None,
+        )?;
+        let mcp_only = db.save(
+            Device {
+                name: "mcp-only".into(),
+                host: "mcp.example".into(),
+                access: Access::All,
+                ui_access: UiAccess::Read,
+                mode: Mode::Full,
+                ..Default::default()
+            },
+            None,
+        )?;
+        let docker = include_str!("../extensions/docker.tern").to_owned();
+        let pkg = Package::parse(&docker)?;
+        let id = pkg.meta.id.clone();
+
+        // Device with MCP Off but UI All can enable terminal_scopes and pass docker control check.
+        let installed = change(
+            &db,
+            Change {
+                op: "install".into(),
+                id: id.clone(),
+                revision: None,
+                text: Some(docker.clone()),
+                scopes: vec![ui_only.id.clone(), mcp_only.id.clone()],
+                mcp_scopes: HashSet::new(),
+                terminal_scopes: HashSet::from([ui_only.id.clone()]),
+            },
+            Some(pkg),
+        )?;
+        let rev = installed[0]["revision"].as_str().unwrap().to_owned();
+        assert_eq!(installed[0]["terminalScopes"], json!([ui_only.id]));
+        assert!(installed[0]["mcpScopes"].as_array().unwrap().is_empty());
+        let restart = Operation::Restart { id: "a".repeat(64) };
+        assert!(restart.check(&ui_only.ui_access).is_ok());
+        assert!(matches!(
+            policy::decide(
+                &ui_only,
+                &Action::Exec {
+                    command: "pwd".into()
+                }
+            ),
+            Decision::Deny(_)
+        ));
+        assert!(mcp_tools::schemas(&db)?.is_empty());
+
+        // Enabling MCP scopes on ui_only (access: Off) must be rejected.
+        assert!(
+            change(
+                &db,
+                Change {
+                    op: "enable".into(),
+                    id: id.clone(),
+                    revision: Some(rev.clone()),
+                    text: None,
+                    scopes: vec![ui_only.id.clone()],
+                    mcp_scopes: HashSet::from([ui_only.id.clone()]),
+                    terminal_scopes: HashSet::new(),
+                },
+                None,
+            )
+            .is_err()
+        );
+
+        // Device with MCP All but UI Read cannot enable terminal_scopes or restart via UI.
+        assert!(restart.check(&mcp_only.ui_access).is_err());
+        assert!(
+            change(
+                &db,
+                Change {
+                    op: "enable".into(),
+                    id: id.clone(),
+                    revision: Some(rev.clone()),
+                    text: None,
+                    scopes: vec![mcp_only.id.clone()],
+                    mcp_scopes: HashSet::new(),
+                    terminal_scopes: HashSet::from([mcp_only.id.clone()]),
+                },
+                None,
+            )
+            .is_err()
+        );
+
+        // But MCP scopes ARE allowed on mcp_only, while terminal_scopes remains empty.
+        let updated = change(
+            &db,
+            Change {
+                op: "enable".into(),
+                id,
+                revision: Some(rev),
+                text: None,
+                scopes: vec![mcp_only.id.clone()],
+                mcp_scopes: HashSet::from([mcp_only.id.clone()]),
+                terminal_scopes: HashSet::new(),
+            },
+            None,
+        )?;
+        assert_eq!(updated[0]["mcpScopes"], json!([mcp_only.id]));
+        assert!(updated[0]["terminalScopes"].as_array().unwrap().is_empty());
+        assert!(!mcp_tools::schemas(&db)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn device_scope_reset_revokes_grants_for_same_device_id() -> Result<()> {
+        let db = Store::open(std::path::Path::new(":memory:"))?;
+        let device = db.save(
+            Device {
+                name: "same-device".into(),
+                host: "device.test".into(),
+                access: crate::store::Access::All,
+                ui_access: crate::store::UiAccess::All,
+                ..Default::default()
+            },
+            None,
+        )?;
+        let text = include_str!("../extensions/docker.tern").to_owned();
+        let package = Package::parse(&text)?;
+        let id = package.meta.id.clone();
+        change(
+            &db,
+            Change {
+                op: "install".into(),
+                id: id.clone(),
+                revision: None,
+                text: Some(text.clone()),
+                scopes: vec![device.id.clone()],
+                mcp_scopes: HashSet::from([device.id.clone()]),
+                terminal_scopes: HashSet::from([device.id.clone()]),
+            },
+            Some(package),
+        )?;
+        assert!(!mcp_tools::schemas(&db)?.is_empty());
+        let before = load(&db, &id)?.unwrap();
+        let tx = db.db.unchecked_transaction()?;
+        clear_device_scopes(&db)?;
+        tx.commit()?;
+        let after = load(&db, &id)?.unwrap();
+        assert_ne!(after.revision, before.revision);
+        assert_eq!(after.text, text);
+        assert!(
+            after.scopes.is_empty()
+                && after.mcp_scopes.is_empty()
+                && after.terminal_scopes.is_empty()
+        );
+        assert_eq!(db.device(&device.id)?.0, device);
+        assert!(mcp_tools::schemas(&db)?.is_empty());
         Ok(())
     }
     #[tokio::test]

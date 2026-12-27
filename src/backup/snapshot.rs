@@ -1,11 +1,104 @@
 use crate::{
     Device, Store, plugins,
-    store::{Access, Group, Mode, now},
+    store::{Access, Auth, Group, Mode, UiAccess, now, protect},
 };
 use anyhow::{Context, Result, ensure};
+use ring::digest::{Context as Digest, SHA256};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use zeroize::Zeroizing;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RestoreMode {
+    #[default]
+    Merge,
+    Replace,
+}
+
+type Choices = HashMap<String, bool>;
+pub(super) type Review<'a> = (&'a Value, &'a Choices);
+
+pub(super) fn fingerprint(db: &Store) -> Result<[u8; 32]> {
+    let mut digest = Digest::new(&SHA256);
+    for query in [
+        "SELECT id,data,secret FROM devices ORDER BY rowid",
+        "SELECT device,alias FROM unselected ORDER BY device",
+        "SELECT id,name,parent FROM device_groups ORDER BY rowid",
+        "SELECT key,value FROM settings WHERE key IN ('prefs','plugin_restore','recent','layout')
+         OR key LIKE 'tool:%' ORDER BY key",
+    ] {
+        digest.update(query.as_bytes());
+        let mut stmt = db.db.prepare(query)?;
+        let fields = stmt.column_count();
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            for i in 0..fields {
+                let value = row.get_ref(i)?.as_str()?;
+                digest.update(&(value.len() as u64).to_le_bytes());
+                digest.update(value.as_bytes());
+            }
+        }
+    }
+    Ok(digest.finish().as_ref().try_into()?)
+}
+
+pub(super) fn check_choices(conflicts: &Value, answers: &Choices) -> Result<()> {
+    let keys: HashSet<_> = conflicts
+        .as_array()
+        .context("预览已失效")?
+        .iter()
+        .filter_map(|c| c["key"].as_str())
+        .collect();
+    ensure!(
+        keys.len() == answers.len() && keys.iter().all(|key| answers.contains_key(*key)),
+        "请为预览中的每个冲突选择处理方式"
+    );
+    Ok(())
+}
+
+pub(super) struct CredentialCheck {
+    device: Device,
+    secret: String,
+}
+
+impl CredentialCheck {
+    pub(super) fn collect(db: &Store) -> Result<Vec<Self>> {
+        let mut stmt = db.db.prepare(
+            "SELECT data,secret FROM devices
+             WHERE id NOT IN (SELECT device FROM unselected) ORDER BY rowid",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut checks = vec![];
+        while let Some(row) = rows.next()? {
+            let device: Device = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
+            if device.auth != Auth::Agent {
+                checks.push(Self {
+                    device,
+                    secret: row.get(1)?,
+                });
+            }
+        }
+        Ok(checks)
+    }
+
+    pub(super) fn issue(self) -> Option<Value> {
+        self.issue_with(|secret| Ok(Zeroizing::new(protect(secret, false)?)))
+    }
+
+    fn issue_with(&self, decrypt: impl FnOnce(&str) -> Result<Zeroizing<String>>) -> Option<Value> {
+        let reason = if self.secret.is_empty() {
+            (self.device.auth == Auth::Password).then_some("missing")?
+        } else {
+            decrypt(&self.secret).err()?;
+            "decryptFailed"
+        };
+        Some(json!({
+            "id": self.device.id, "name": self.device.name, "host": self.device.host, "reason": reason
+        }))
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,38 +175,40 @@ fn valid_workspace(space: &Value) -> bool {
                 })
         })
 }
+const PREFERENCES: &[&str] = &[
+    "language",
+    "scale",
+    "highContrast",
+    "shortcuts",
+    "directories",
+    "docker-stars",
+    "workspaces",
+    "font",
+    "theme",
+    "followSystem",
+    "lightTheme",
+    "darkTheme",
+    "terminalTheme",
+    "typeface",
+    "lineHeight",
+    "cursor",
+    "blink",
+    "bold",
+    "prompt",
+    "completion",
+    "metrics",
+    "autoFiles",
+    "autoReconnect",
+    "approvalTtl",
+    "dockRight",
+    "restore",
+    "widgets",
+    "shell",
+    "powershell",
+];
 fn preferences(input: &Value) -> Result<Value> {
     let mut output = json!({});
-    for k in [
-        "language",
-        "scale",
-        "highContrast",
-        "shortcuts",
-        "directories",
-        "docker-stars",
-        "workspaces",
-        "font",
-        "theme",
-        "followSystem",
-        "lightTheme",
-        "darkTheme",
-        "terminalTheme",
-        "typeface",
-        "lineHeight",
-        "cursor",
-        "blink",
-        "bold",
-        "prompt",
-        "completion",
-        "metrics",
-        "autoFiles",
-        "autoReconnect",
-        "dockRight",
-        "restore",
-        "widgets",
-        "shell",
-        "powershell",
-    ] {
+    for &k in PREFERENCES {
         if let Some(v) = input.get(k) {
             let valid = match k {
                 "scale" => matches!(v.as_u64(), Some(90 | 100 | 110 | 125 | 150)),
@@ -147,6 +242,7 @@ fn preferences(input: &Value) -> Result<Value> {
                             .all(|s| valid_workspace(s) && names.insert(&s["name"]))
                 }),
                 "font" => v.as_u64().is_some_and(|n| (10..=28).contains(&n)),
+                "approvalTtl" => v.as_u64().is_some_and(|n| (30..=300).contains(&n)),
                 "lineHeight" => v.as_f64().is_some_and(|n| (1.0..=1.5).contains(&n)),
                 "widgets" | "shell" | "powershell" => v.as_array().is_some_and(|a| {
                     a.len() <= 100
@@ -174,6 +270,7 @@ fn preferences(input: &Value) -> Result<Value> {
 fn strip(dev: &mut Device) {
     dev.saved = false;
     dev.access = Access::Off;
+    dev.ui_access = UiAccess::Read;
     dev.mode = Mode::Ask;
     dev.allow.clear();
     dev.root.clear();
@@ -282,16 +379,35 @@ impl Snapshot {
         }
         Ok(())
     }
-    pub fn preview(&self, db: &Store) -> Result<Value> {
-        self.merge(db, None)
+    pub fn preview(&self, db: &Store, mode: RestoreMode) -> Result<Value> {
+        let tx = db.db.unchecked_transaction()?;
+        let local_counts = json!({
+            "devices": db.devices()?.len(), "groups": db.groups()?.len(),
+            "plugins": plugins::list(db)?.len()
+        });
+        let mut result = self.apply_tx(db, mode, None)?;
+        tx.rollback()?;
+        result["localCounts"] = local_counts;
+        Ok(result)
     }
-    pub fn merge(
+    pub fn apply_tx(
         &self,
         db: &Store,
-        review: Option<(&Value, &HashMap<String, bool>)>,
+        mode: RestoreMode,
+        review: Option<Review<'_>>,
     ) -> Result<Value> {
         self.validate()?;
-        let tx = db.db.unchecked_transaction()?;
+        ensure!(!db.db.is_autocommit(), "恢复需要数据库事务");
+        let replace = mode == RestoreMode::Replace;
+        if replace {
+            db.db.execute_batch(
+                "DELETE FROM unselected;
+                 DELETE FROM devices;
+                 DELETE FROM device_groups;
+                 DELETE FROM settings WHERE key IN ('recent','layout','plugin_restore');",
+            )?;
+            plugins::clear_device_scopes(db)?;
+        }
         let mut conflicts = vec![];
         let mut choose = |key: String, name: &str, local: Value, incoming: Value| {
             conflicts.push(json!({"key":key,"name":name,"local":local,"incoming":incoming}));
@@ -332,7 +448,9 @@ impl Snapshot {
                     }
                     prev.id.clone()
                 } else if let Some(prev) = existing.iter().find(|prev| {
-                    &prev.parent == parent && prev.name.eq_ignore_ascii_case(g.name.trim())
+                    !replace
+                        && &prev.parent == parent
+                        && prev.name.eq_ignore_ascii_case(g.name.trim())
                 }) {
                     prev.id.clone()
                 } else {
@@ -388,6 +506,7 @@ impl Snapshot {
                     d.saved = prev.saved;
                     d.mode = prev.mode.clone();
                     d.access = prev.access.clone();
+                    d.ui_access = prev.ui_access;
                     d.allow = prev.allow.clone();
                     d.root = prev.root.clone();
                 }
@@ -402,6 +521,12 @@ impl Snapshot {
             }
         }
         let mut prefs = current_prefs(db)?;
+        if replace {
+            let prefs = prefs.as_object_mut().context("设置格式异常")?;
+            for &key in PREFERENCES {
+                prefs.remove(key);
+            }
+        }
         for (k, v) in preferences(&self.preferences)?.as_object().unwrap() {
             if matches!(k.as_str(), "directories" | "docker-stars") {
                 if prefs[k].is_null() {
@@ -493,24 +618,20 @@ impl Snapshot {
         db.put("plugin_restore", &serde_json::to_string(&queue)?)?;
         let conflicts = Value::Array(conflicts);
         if let Some((before, answers)) = review {
-            ensure!(before == &conflicts, "本地数据已变化，请重新预览后再合并");
-            ensure!(
-                conflicts
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .all(|c| answers.contains_key(c["key"].as_str().unwrap())),
-                "请为每个冲突选择处理方式"
-            );
-            db.log(
-                "备份",
-                "合并恢复",
-                &format!("新增 {added} 台，更新 {updated} 台"),
-            )?;
-            tx.commit()?;
+            ensure!(before == &conflicts, "本地数据已变化，请重新预览");
+            check_choices(&conflicts, answers)?;
         }
+        db.log(
+            "备份",
+            if replace {
+                "全量恢复"
+            } else {
+                "合并恢复"
+            },
+            &format!("新增 {added} 台，更新 {updated} 台"),
+        )?;
         Ok(
-            json!({"added":added,"updated":updated,"plugins":queue.len(),"conflicts":conflicts,"summary":self.summary()}),
+            json!({"mode":mode,"added":added,"updated":updated,"plugins":queue.len(),"conflicts":conflicts,"summary":self.summary()}),
         )
     }
 }
@@ -530,6 +651,12 @@ fn pending(db: &Store) -> Result<Vec<Reference>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn merge(snapshot: &Snapshot, db: &Store, review: Review<'_>) -> Result<Value> {
+        let tx = db.db.unchecked_transaction()?;
+        let result = snapshot.apply_tx(db, RestoreMode::Merge, Some(review))?;
+        tx.commit()?;
+        Ok(result)
+    }
     #[test]
     fn mapped_workspaces() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -549,18 +676,19 @@ mod tests {
             &json!({"directories":{&dest:["/local"]}}).to_string(),
         )?;
         let mut snap = Snapshot::capture(&a)?;
-        snap.merge(&b, Some((&json!([]), &HashMap::new())))?;
+        merge(&snap, &b, (&json!([]), &HashMap::new()))?;
         let p = current_prefs(&b)?;
         assert_eq!(p["workspaces"][0]["tabs"][0]["panes"][0]["id"], dest);
         assert_eq!(p["directories"][&dest], json!(["/local", "/srv"]));
         assert_eq!(p["docker-stars"][&dest], json!(["web"]));
         assert_eq!(p["language"], "en");
         snap.preferences["workspaces"][0]["tabs"][0]["title"] = json!("incoming");
-        let conflicts = snap.preview(&b)?["conflicts"].clone();
+        let conflicts = snap.preview(&b, RestoreMode::Merge)?["conflicts"].clone();
         assert_eq!(conflicts[0]["key"], "w:work");
-        snap.merge(
+        merge(
+            &snap,
             &b,
-            Some((&conflicts, &HashMap::from([("w:work".into(), true)]))),
+            (&conflicts, &HashMap::from([("w:work".into(), true)])),
         )?;
         assert_eq!(
             current_prefs(&b)?["workspaces"][0]["tabs"][0]["title"],
@@ -583,6 +711,7 @@ mod tests {
                 host: "example.org".into(),
                 group: group.id,
                 access: Access::All,
+                ui_access: UiAccess::All,
                 mode: Mode::Full,
                 ..Default::default()
             },
@@ -596,12 +725,16 @@ mod tests {
         let b = Store::open(&dir.path().join("dest.db"))?;
         for expected in [1, 0] {
             assert_eq!(
-                serde_json::from_str::<Snapshot>(&bytes)?
-                    .merge(&b, Some((&json!([]), &HashMap::new())))?["added"],
+                merge(
+                    &serde_json::from_str::<Snapshot>(&bytes)?,
+                    &b,
+                    (&json!([]), &HashMap::new())
+                )?["added"],
                 expected
             )
         }
         assert_eq!(b.devices()?[0].access, Access::Off);
+        assert_eq!(b.devices()?[0].ui_access, UiAccess::Read);
         assert_eq!(b.groups()?.len(), 1);
         assert_eq!(current_prefs(&b)?["font"], 16);
         assert!(!b.get("plugin_restore")?.unwrap().contains("EXCLUDED_DATA"));
@@ -617,14 +750,19 @@ mod tests {
         let mut changed = b.devices()?[0].clone();
         changed.host = "changed.local".into();
         changed.access = Access::All;
+        changed.ui_access = UiAccess::Write;
         b.save(changed, None)?;
-        let conflicts = snap.preview(&b)?["conflicts"].clone();
+        b.db.execute(
+            "UPDATE devices SET secret='old-ciphertext' WHERE id=?",
+            [&snap.devices[0].id],
+        )?;
+        let conflicts = snap.preview(&b, RestoreMode::Merge)?["conflicts"].clone();
         assert_eq!(conflicts.as_array().unwrap().len(), 1);
-        assert!(snap.merge(&b, Some((&conflicts, &HashMap::new()))).is_err());
+        assert!(merge(&snap, &b, (&conflicts, &HashMap::new())).is_err());
         for overwrite in [false, true] {
             let answers =
                 HashMap::from([(conflicts[0]["key"].as_str().unwrap().to_string(), overwrite)]);
-            snap.merge(&b, Some((&conflicts, &answers)))?;
+            merge(&snap, &b, (&conflicts, &answers))?;
             assert_eq!(b.devices()?.len(), 2);
             assert_eq!(
                 b.devices()?[0].host,
@@ -636,13 +774,134 @@ mod tests {
             );
         }
         assert_eq!(b.devices()?[0].access, Access::Off);
+        assert_eq!(b.devices()?[0].ui_access, UiAccess::Read);
+        assert!(b.device(&snap.devices[0].id)?.1.is_empty());
+
+        // Same-connection conflict overwrite preserves existing local UI and MCP permissions.
+        let mut same_conn = b.devices()?[0].clone();
+        same_conn.access = Access::All;
+        same_conn.ui_access = UiAccess::All;
+        b.save(same_conn.clone(), None)?;
+        b.db.execute(
+            "UPDATE devices SET secret='same-connection-ciphertext' WHERE id=?",
+            [&same_conn.id],
+        )?;
+        let mut incoming_same = Snapshot::capture(&a)?;
+        incoming_same.devices[0].id = same_conn.id.clone();
+        incoming_same.devices[0].host = same_conn.host.clone();
+        incoming_same.devices[0].name = "renamed".into();
+        let conflicts = incoming_same.preview(&b, RestoreMode::Merge)?["conflicts"].clone();
+        let key = conflicts[0]["key"].as_str().unwrap().to_string();
+        merge(
+            &incoming_same,
+            &b,
+            (&conflicts, &HashMap::from([(key, true)])),
+        )?;
+        let (kept, secret) = b.device(&same_conn.id)?;
+        assert_eq!(kept.name, "renamed");
+        assert_eq!(kept.access, Access::All);
+        assert_eq!(kept.ui_access, UiAccess::All);
+        assert_eq!(secret, "same-connection-ciphertext");
         let mut invalid = Snapshot::capture(&a)?;
         invalid.groups[0].parent = invalid.groups[0].id.clone();
-        assert!(
-            invalid
-                .merge(&b, Some((&json!([]), &HashMap::new())))
-                .is_err()
-        );
+        assert!(merge(&invalid, &b, (&json!([]), &HashMap::new())).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn replace_rejects_duplicates_and_checks_preference_bounds() -> Result<()> {
+        let db = Store::open(std::path::Path::new(":memory:"))?;
+        for ttl in [json!(29), json!(301), json!(30.1), json!("90")] {
+            assert!(preferences(&json!({"approvalTtl":ttl})).is_err());
+        }
+        for ttl in [30, 90, 300] {
+            assert_eq!(
+                preferences(&json!({"approvalTtl":ttl}))?["approvalTtl"],
+                ttl
+            );
+        }
+        let mut snapshot = Snapshot::capture(&db)?;
+        snapshot.groups = vec![
+            Group {
+                id: "child".into(),
+                name: "Child".into(),
+                parent: "parent".into(),
+            },
+            Group {
+                id: "parent".into(),
+                name: "Parent".into(),
+                parent: String::new(),
+            },
+            Group {
+                id: "duplicate".into(),
+                name: " CHILD ".into(),
+                parent: "parent".into(),
+            },
+        ];
+        assert!(snapshot.preview(&db, RestoreMode::Replace).is_err());
+        assert!(db.groups()?.is_empty());
+        snapshot.groups.pop();
+        assert!(snapshot.preview(&db, RestoreMode::Replace).is_ok());
+        assert!(db.groups()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn credentials_report_only_public_fields_and_keep_ciphertext() -> Result<()> {
+        let db = Store::open(std::path::Path::new(":memory:"))?;
+        for (id, auth, secret) in [
+            ("missing", Auth::Password, ""),
+            ("broken", Auth::Password, "invalid"),
+            ("key", Auth::Key, "invalid"),
+            ("config", Auth::Config, "invalid"),
+            ("locked", Auth::Password, "locked"),
+            ("normal", Auth::Password, "valid"),
+            ("agent", Auth::Agent, "invalid"),
+        ] {
+            let dev = Device {
+                id: id.into(),
+                name: id.into(),
+                host: "host.test".into(),
+                auth,
+                saved: !secret.is_empty(),
+                ..Default::default()
+            };
+            db.db.execute(
+                "INSERT INTO devices VALUES(?,?,?)",
+                rusqlite::params![id, serde_json::to_string(&dev)?, secret],
+            )?;
+        }
+        let before = fingerprint(&db)?;
+        let checks = CredentialCheck::collect(&db)?;
+        let issues: Vec<_> = checks
+            .iter()
+            .filter_map(|check| {
+                check.issue_with(|secret| match secret {
+                    "valid" => Ok(Zeroizing::new("transient-plaintext".into())),
+                    "locked" => anyhow::bail!("keyring temporarily locked"),
+                    _ => anyhow::bail!("damaged ciphertext"),
+                })
+            })
+            .collect();
+        assert_eq!(issues.len(), 5);
+        for (issue, expected) in issues
+            .iter()
+            .zip(["missing", "broken", "key", "config", "locked"])
+        {
+            assert_eq!(issue["id"], expected);
+            assert_eq!(
+                issue["reason"],
+                if expected == "missing" {
+                    "missing"
+                } else {
+                    "decryptFailed"
+                }
+            );
+            assert_eq!(issue.as_object().unwrap().len(), 4);
+        }
+        assert!(!json!(issues).to_string().contains("transient-plaintext"));
+        assert_eq!(fingerprint(&db)?, before);
+        assert_eq!(db.device("locked")?.1, "locked");
         Ok(())
     }
 }

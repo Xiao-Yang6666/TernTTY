@@ -33,7 +33,7 @@ const labels = {
 };
 const rights = {
   'docker.containers':
-    '仅限授权的 SSH 会话。插件只接收容器元数据。日志在本机展示，可能含敏感信息。设备为读写或全部权限时，可经系统确认启动、停止和重启容器。',
+    '仅限授权的 SSH 会话。插件只接收容器元数据。日志在本机展示，可能含敏感信息。读写或全部页面手动权限时，可经系统确认启动、停止、重启容器并编辑容器文件；与 MCP 策略隔离。',
   'events.read':
     '读取选中目标的登录时间、来源 IP、结果、Web 响应状态及本机 Defender 检测事件。可单独开启定时检查。',
   'files.clamav':
@@ -114,10 +114,11 @@ function permission(p, installing) {
   const exposes = p.mcp?.length > 0;
   const mcpNames = (p.mcp || []).map((t) => 'plugin_' + p.id.replace('.', '_') + '_' + t.name);
   const targetRow = (d) => {
-    const available = ['read', 'write', 'all'].includes(d.access);
+    const mcpAvailable = ['read', 'write', 'all'].includes(d.access);
+    const termAvailable = (d.ui_access || 'write') === 'all';
     return `<div class="plugin-device">${scope(d.id, d.name + ' · ' + d.host)}
-     ${p.workspace?.terminal ? `<label class="check" title="需要全部权限，打开时仍需确认"><input type="checkbox" name="terminalScope" value="${esc(d.id)}" ${d.access === 'all' ? '' : 'data-off'} ${d.access === 'all' && !installing && old?.terminalScopes?.includes(d.id) ? 'checked' : ''}>容器终端</label>` : ''}
-     ${exposes ? `<label class="check" title="${available ? '先勾选左侧设备，再允许智能体调用' : '请先在设备权限中开启 MCP'}"><input type="checkbox" name="mcpScope" value="${esc(d.id)}" ${available ? '' : 'data-off'} ${available && !installing && old?.mcpScopes?.includes(d.id) ? 'checked' : ''}>${available ? '开放 MCP' : 'MCP 已关闭'}</label>` : ''}</div>`;
+     ${p.workspace?.terminal ? `<label class="check" title="${termAvailable ? '先勾选左侧设备，打开容器终端时仍需确认' : '请先在设备权限中将「页面手动权限」设为全部'}"><input type="checkbox" name="terminalScope" value="${esc(d.id)}" ${termAvailable ? '' : 'data-off'} ${termAvailable && !installing && old?.terminalScopes?.includes(d.id) ? 'checked' : ''}>容器终端</label>` : ''}
+     ${exposes ? `<label class="check" title="${mcpAvailable ? '先勾选左侧设备，再允许智能体调用' : '请先在设备权限中开启 MCP'}"><input type="checkbox" name="mcpScope" value="${esc(d.id)}" ${mcpAvailable ? '' : 'data-off'} ${mcpAvailable && !installing && old?.mcpScopes?.includes(d.id) ? 'checked' : ''}>${mcpAvailable ? '开放 MCP' : 'MCP 已关闭'}</label>` : ''}</div>`;
   };
   const title = installing ? (old ? '更新插件' : '安装插件') : '管理权限';
   dialog(
@@ -125,7 +126,7 @@ function permission(p, installing) {
     `<div class="plugin-title">${icon('ShieldCheck', 22)}<div><h3>${esc(p.name)} · v${esc(p.version)}</h3><small>${esc(p.id)} · ${p.official ? '发行版签名' : '社区自签名'} · ${esc(p.author)}</small></div></div>
  <p>${esc(p.description)}</p>
  <div class="permission-box"><strong>${labels[p.capability]}</strong><p>${rights[p.capability]}</p>
- ${p.workspace ? '<p>容器文件按设备级别开放。交互终端需单独勾选，只能在桌面使用。</p>' : ''}
+ ${p.workspace ? '<p>容器文件与手动启停按「页面手动权限」开放，交互终端需单独勾选且只能在桌面使用；均与 MCP 策略隔离。</p>' : ''}
  <small>运行于 WebAssembly 沙箱，不授予网络、任意命令或凭据访问。</small></div>
  ${
    count

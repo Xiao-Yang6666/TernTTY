@@ -1,13 +1,18 @@
 use crate::{ssh, store::Device};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{collections::HashMap, process::Stdio, time::Duration};
+use std::{
+    collections::HashMap,
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tauri::ipc::Channel;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
     task::{JoinHandle, JoinSet},
-    time::timeout,
+    time::{Instant, timeout},
 };
 
 // Workers belong to the interactive session, never to the MCP server.
@@ -31,7 +36,7 @@ impl Workspace {
             let (dev, secret) = self.target.clone().context("需要 SSH 会话")?;
             self.monitor = Some(Worker(tokio::spawn(async move {
                 if let Err(e) = sample(&dev, &secret, &channel).await {
-                    let _ = channel.send(json!({"error":e.to_string()}));
+                    let _ = channel.send(json!({"error":format!("{e:#}")}));
                 }
             })));
         }
@@ -140,53 +145,406 @@ fn parse(line: &str, last: &mut Option<(u64, u64)>) -> Option<Value> {
 }
 
 async fn sample(dev: &Device, secret: &str, channel: &Channel<Value>) -> Result<()> {
-    let mut cmd = ssh::command(dev, secret, false)?;
-    cmd.arg(&dev.host)
-        .arg(SAMPLE)
-        .stdin(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = ssh::spawn(cmd)?;
-    let mut input = BufReader::new(child.stdout.take().unwrap());
-    let mut writer = child.stdin.take().context("无法打开采样通道")?;
-    let mut last = None;
-    let mut delay = 1;
-    let mut connected = false;
-    loop {
-        let start = std::time::Instant::now();
-        writer.write_all(b"sample\n").await?;
-        let mut latency = None;
-        let value = timeout(Duration::from_secs(35), async {
-            let mut line = Vec::new();
-            for _ in 0..16 {
-                use tokio::io::AsyncReadExt;
-                line.clear();
-                let size = (&mut input).take(2048).read_until(b'\n', &mut line).await?;
-                ensure!(size > 0 && size < 2048, "无法读取 Linux 性能指标");
-                if line.starts_with(b"AS_PONG") {
-                    if connected {
-                        latency = Some(start.elapsed().as_millis());
-                    }
-                    connected = true;
-                    continue;
-                }
-                if let Some(mut value) = parse(&String::from_utf8_lossy(&line), &mut last) {
-                    value["latency"] = json!(latency);
-                    return Ok(value);
-                }
-            }
-            anyhow::bail!("设备未提供可用指标")
-        })
-        .await
-        .context("指标读取超时")??;
-        channel.send(value)?;
-        tokio::time::sleep(Duration::from_secs(delay)).await;
-        delay = 5;
+    reconnect(|| sample_once(dev, secret, channel)).await
+}
+
+struct SampleFailure {
+    error: anyhow::Error,
+    transient: bool,
+    healthy: bool,
+}
+
+impl SampleFailure {
+    fn stop(error: impl Into<anyhow::Error>) -> Self {
+        Self {
+            error: error.into(),
+            transient: false,
+            healthy: false,
+        }
     }
+}
+
+async fn reconnect<F: Future<Output = SampleFailure>>(
+    mut attempt: impl FnMut() -> F,
+) -> Result<()> {
+    let mut backoff = [2, 4, 8].into_iter();
+    loop {
+        let failure = attempt().await;
+        if !failure.transient {
+            return Err(failure.error);
+        }
+        if failure.healthy {
+            backoff = [2, 4, 8].into_iter();
+        }
+        let Some(delay) = backoff.next() else {
+            return Err(failure.error.context("监控连接重试耗尽"));
+        };
+        tokio::time::sleep(Duration::from_secs(delay)).await;
+    }
+}
+
+enum SampleError {
+    Io(std::io::Error),
+    Eof,
+    Timeout,
+    Protocol,
+    Channel(anyhow::Error),
+}
+
+async fn read_sample(
+    input: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    writer: &mut (impl tokio::io::AsyncWrite + Unpin),
+    last: &mut Option<(u64, u64)>,
+    start: Instant,
+) -> std::result::Result<Value, SampleError> {
+    writer
+        .write_all(b"sample\n")
+        .await
+        .map_err(SampleError::Io)?;
+    let mut line = Vec::new();
+    let mut pong = false;
+    let mut latency = None;
+    for _ in 0..16 {
+        line.clear();
+        let size = (&mut *input)
+            .take(2048)
+            .read_until(b'\n', &mut line)
+            .await
+            .map_err(SampleError::Io)?;
+        if size == 0 {
+            return Err(SampleError::Eof);
+        }
+        if size == 2048 {
+            return Err(SampleError::Protocol);
+        }
+        if matches!(line.as_slice(), b"AS_PONG\n" | b"AS_PONG\r\n") {
+            pong = true;
+            if last.is_some() {
+                latency = Some(start.elapsed().as_millis());
+            }
+        } else if pong && line.starts_with(b"AS_STAT ") {
+            let line = std::str::from_utf8(&line).map_err(|_| SampleError::Protocol)?;
+            let mut value = parse(line, last).ok_or(SampleError::Protocol)?;
+            value["latency"] = json!(latency);
+            return Ok(value);
+        }
+    }
+    Err(SampleError::Protocol)
+}
+
+async fn drain_diagnostics(
+    mut input: impl tokio::io::AsyncRead + Unpin,
+    tail: Arc<Mutex<Vec<u8>>>,
+) {
+    const LIMIT: usize = 8192;
+    let mut chunk = [0; 1024];
+    while let Ok(count @ 1..) = input.read(&mut chunk).await {
+        let mut tail = tail.lock().unwrap();
+        let excess = (tail.len() + count).saturating_sub(LIMIT);
+        tail.drain(..excess);
+        tail.extend_from_slice(&chunk[..count]);
+    }
+}
+
+fn sample_failure(
+    cause: SampleError,
+    status: Option<i32>,
+    stderr: &[u8],
+    connected: bool,
+    healthy: bool,
+) -> SampleFailure {
+    let diagnostic = String::from_utf8_lossy(stderr);
+    let lower = diagnostic.to_ascii_lowercase();
+    let auth = [
+        "permission denied",
+        "host key verification failed",
+        "host identification has changed",
+        "authenticat",
+        "host key is known",
+        "bad configuration",
+        "no matching",
+        "passphrase",
+    ]
+    .iter()
+    .any(|message| lower.contains(message));
+    let network = [
+        "timed out",
+        "connection refused",
+        "connection reset",
+        "broken pipe",
+        "network is unreachable",
+        "no route to host",
+        "connection aborted",
+        "temporary failure in name resolution",
+    ]
+    .iter()
+    .any(|message| lower.contains(message));
+    let (error, mut transient) = match cause {
+        SampleError::Channel(error) => {
+            return SampleFailure::stop(error.context("监控输出通道已关闭"));
+        }
+        SampleError::Protocol => return SampleFailure::stop(anyhow::anyhow!("设备未提供可用指标")),
+        SampleError::Timeout => (anyhow::anyhow!("指标读取超时"), true),
+        SampleError::Eof => (anyhow::anyhow!("SSH 监控通道已关闭"), connected),
+        SampleError::Io(error) => {
+            let transient = connected
+                && matches!(
+                    error.kind(),
+                    std::io::ErrorKind::BrokenPipe
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::UnexpectedEof
+                        | std::io::ErrorKind::TimedOut
+                );
+            (
+                anyhow::Error::new(error).context("监控通道 I/O 失败"),
+                transient,
+            )
+        }
+    };
+    // A 255 without a known network failure may be an authentication or host
+    // key error. Only an already established connection can retry a lost link.
+    transient = !auth
+        && match status {
+            Some(255) => network || (connected && transient),
+            Some(0) => transient,
+            Some(_) => false,
+            None => transient || network,
+        };
+    let detail = match status {
+        Some(255) if auth || !transient => "SSH 连接失败，请先核对主机指纹和认证配置".into(),
+        Some(code) => format!("SSH 采样进程退出码 {code}"),
+        None => String::new(),
+    };
+    let error = if detail.is_empty() {
+        error
+    } else {
+        error.context(detail)
+    };
+    let error = if diagnostic.trim().is_empty() {
+        error
+    } else {
+        error.context(diagnostic.trim().to_owned())
+    };
+    SampleFailure {
+        error,
+        transient,
+        healthy,
+    }
+}
+
+async fn sample_once(dev: &Device, secret: &str, channel: &Channel<Value>) -> SampleFailure {
+    let start = || -> Result<ssh::GuardedChild> {
+        let mut cmd = ssh::command(dev, secret, false)?;
+        cmd.arg(&dev.host)
+            .arg(SAMPLE)
+            .env("LC_ALL", "C")
+            .stdin(Stdio::piped());
+        ssh::spawn(cmd)
+    };
+    let mut child = match start() {
+        Ok(child) => child,
+        Err(error) => return SampleFailure::stop(error),
+    };
+    let (Some(stdout), Some(mut writer), Some(stderr)) =
+        (child.stdout.take(), child.stdin.take(), child.stderr.take())
+    else {
+        return SampleFailure::stop(anyhow::anyhow!("无法打开采样通道"));
+    };
+    let mut input = BufReader::new(stdout);
+    let tail = Arc::new(Mutex::new(Vec::new()));
+    let mut diagnostics = Worker(tokio::spawn(drain_diagnostics(stderr, tail.clone())));
+    let mut last = None;
+    let mut first_sample = None;
+    let mut healthy = false;
+    let mut delay = Duration::from_secs(1);
+    let cause = loop {
+        let start = Instant::now();
+        let value = match timeout(
+            Duration::from_secs(35),
+            read_sample(&mut input, &mut writer, &mut last, start),
+        )
+        .await
+        {
+            Ok(Ok(value)) => value,
+            Ok(Err(error)) => break error,
+            Err(_) => break SampleError::Timeout,
+        };
+        if let Err(error) = channel.send(value) {
+            break SampleError::Channel(error.into());
+        }
+        let first = first_sample.get_or_insert_with(Instant::now);
+        healthy = first.elapsed() >= Duration::from_secs(30);
+        tokio::time::sleep(delay).await;
+        delay = Duration::from_secs(5);
+    };
+    if matches!(cause, SampleError::Channel(_) | SampleError::Protocol) {
+        return sample_failure(cause, None, &[], first_sample.is_some(), healthy);
+    }
+    let status = timeout(Duration::from_millis(500), child.wait())
+        .await
+        .ok()
+        .and_then(|result| result.ok())
+        .and_then(|status| status.code());
+    drop(child);
+    if timeout(Duration::from_millis(100), &mut diagnostics.0)
+        .await
+        .is_err()
+    {
+        diagnostics.0.abort();
+        let _ = (&mut diagnostics.0).await;
+    }
+    sample_failure(
+        cause,
+        status,
+        &tail.lock().unwrap(),
+        first_sample.is_some(),
+        healthy,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dropped_sample(healthy: bool) -> SampleFailure {
+        SampleFailure {
+            error: anyhow::anyhow!("SSH 连接中断"),
+            transient: true,
+            healthy,
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn monitor_retries_after_two_four_and_eight_seconds() {
+        let start = Instant::now();
+        let mut attempts = Vec::new();
+        let result = reconnect(|| {
+            attempts.push(start.elapsed().as_secs());
+            std::future::ready(dropped_sample(false))
+        })
+        .await;
+        assert_eq!(attempts, [0, 2, 6, 14]);
+        assert!(result.unwrap_err().to_string().contains("重试耗尽"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn healthy_monitor_resets_the_retry_budget() {
+        let start = Instant::now();
+        let mut attempts = Vec::new();
+        let result = reconnect(|| {
+            attempts.push(start.elapsed().as_secs());
+            let healthy = attempts.len() == 3;
+            async move {
+                if healthy {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                }
+                dropped_sample(healthy)
+            }
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(attempts, [0, 2, 6, 38, 42, 50]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropping_monitor_during_backoff_stops_reconnects() {
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let worker = Worker(tokio::spawn(async move {
+            let _ = reconnect(|| {
+                let _ = sender.send(());
+                std::future::ready(dropped_sample(false))
+            })
+            .await;
+        }));
+        assert_eq!(receiver.recv().await, Some(()));
+        drop(worker);
+        assert_eq!(receiver.recv().await, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropping_monitor_cancels_an_in_progress_connection() {
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let worker = Worker(tokio::spawn(async move {
+            let _ = reconnect(|| {
+                let _ = sender.send(());
+                let pending = sender.clone();
+                async move {
+                    let _pending = pending;
+                    std::future::pending().await
+                }
+            })
+            .await;
+        }));
+        assert_eq!(receiver.recv().await, Some(()));
+        drop(worker);
+        assert_eq!(receiver.recv().await, None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn monitor_rejects_authentication_protocol_and_channel_failures() {
+        let mut attempts = 0;
+        let result = reconnect(|| {
+            attempts += 1;
+            std::future::ready(sample_failure(
+                SampleError::Eof,
+                Some(255),
+                b"Permission denied (publickey)",
+                false,
+                false,
+            ))
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(attempts, 1);
+        for (exit, diagnostic, transient) in [
+            (255, &b"account unavailable"[..], false),
+            (255, &b"Host key verification failed"[..], false),
+            (255, &b"Connection reset by peer"[..], true),
+            (1, &b""[..], false),
+        ] {
+            assert_eq!(
+                sample_failure(SampleError::Eof, Some(exit), diagnostic, false, false).transient,
+                transient
+            );
+        }
+        for error in [
+            SampleError::Protocol,
+            SampleError::Channel(anyhow::anyhow!("closed")),
+        ] {
+            assert!(!sample_failure(error, None, &[], true, true).transient);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn sample_requires_pong_and_resets_cpu_baseline_on_reconnect() {
+        let mut last = None;
+        let mut request = tokio::io::sink();
+        let mut first = &b"banner\nAS_PONG\nAS_STAT 100 40 1000 400 4000 500\n"[..];
+        let value = read_sample(&mut first, &mut request, &mut last, Instant::now())
+            .await
+            .ok()
+            .unwrap();
+        assert!(value["cpu"].is_null());
+        let mut second = &b"AS_PONG\nAS_STAT 200 115 1000 300 4000 520\n"[..];
+        let value = read_sample(&mut second, &mut request, &mut last, Instant::now())
+            .await
+            .ok()
+            .unwrap();
+        assert_eq!(value["cpu"], 25);
+        let mut reconnected = &b"AS_PONG\nAS_STAT 300 120 1000 300 4000 520\n"[..];
+        let value = read_sample(&mut reconnected, &mut request, &mut None, Instant::now())
+            .await
+            .ok()
+            .unwrap();
+        assert!(value["cpu"].is_null());
+        let mut invalid = &b"AS_PONG\nAS_STAT invalid\n"[..];
+        assert!(matches!(
+            read_sample(&mut invalid, &mut request, &mut last, Instant::now()).await,
+            Err(SampleError::Protocol)
+        ));
+    }
+
     fn channel() -> Channel<Value> {
         Channel::new(|_| Ok(()))
     }

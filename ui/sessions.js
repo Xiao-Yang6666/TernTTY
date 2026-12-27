@@ -3,7 +3,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { invoke, Channel } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { $, app, call, esc, btn, fail, toast, run, closePanel, confirmAction } from './common.js';
+import { $, app, call, esc, btn, fail, toast, run, closePanel, confirmAction, copyText } from './common.js';
 import { openFiles, followDirectory } from './files.js';
 import { device } from './common.js';
 import { syncWorkspace, focusExisting, sameTarget } from './workspace.js';
@@ -12,8 +12,10 @@ import { attachCompletion } from './completion.js';
 const sessions = $('#sessions');
 export const panes = () => app.tabs.flatMap((tab) => tab.panes);
 const ended = new Map();
+let pendingOpens = 0;
 export const active = () => app.current?.active;
-import { terminalOptions } from './appearance.js';
+import { applyTerminalStyle, terminalOptions } from './appearance.js';
+import { installTermCoords } from './term-coords.js';
 export function saveLayout() {
   run(() =>
     call(
@@ -34,11 +36,23 @@ export function saveLayout() {
 }
 export function refit(pane) {
   if (!pane?.el.isConnected || !pane.el.clientWidth || !pane.el.clientHeight) return;
-  if (!pane.mirror?.live) pane.fit.fit();
+  if (!pane.pendingFit) pane.fit.fit();
 }
 export function refreshTerminal() {
   for (const p of panes()) {
-    p.term.options = terminalOptions(device(p.dev?.id));
+    const options = terminalOptions(device(p.resource?.host.id || p.dev?.id));
+    applyTerminalStyle(p.el, options);
+    // Hidden tabs pause the xterm renderer. Fitting before its first visible
+    // paint leaves the scroll range at the old cell height and hides the prompt.
+    if (!p.el.clientHeight && !p.pendingFit) {
+      p.pendingFit = p.term.onRender(() => {
+        p.pendingFit.dispose();
+        p.pendingFit = null;
+        requestAnimationFrame(() => refit(p));
+      });
+    }
+    p.term.options = options;
+    if (p.mirror?.live) p.mirror.channel.postMessage({ appearance: options });
     refit(p);
   }
 }
@@ -49,6 +63,10 @@ function unmirror(p) {
   view.channel.close();
   delete p.mirror;
   refit(p);
+  if (view.live && !p.closed && p.id) sendSize(p.id, p.term.cols, p.term.rows);
+}
+function sendSize(id, cols, rows) {
+  invoke('resize', { id, cols, rows }).catch(() => {});
 }
 export async function detach(p) {
   if (!p?.id || p.closed) throw Error('请先连接终端');
@@ -70,7 +88,7 @@ export async function detach(p) {
         .join('\r\n')
         .trimEnd();
       channel.postMessage({
-        init: terminalOptions(device(p.dev?.id)),
+        init: terminalOptions(device(p.resource?.host.id || p.dev?.id)),
         screen,
         title: p.resource?.name || p.dev?.name || '本地终端',
       });
@@ -84,8 +102,8 @@ export async function detach(p) {
       )
         run(() => invoke('frame', { action: 'show' }));
       p.paste(data.paste);
-    } else if (data.cols > 0 && data.cols <= 1000 && data.rows > 0 && data.rows <= 500)
-      p.term.resize(data.cols, data.rows);
+    } else if (view.live && data.cols > 0 && data.cols <= 1000 && data.rows > 0 && data.rows <= 500)
+      sendSize(id, data.cols, data.rows);
   };
   try {
     await invoke('terminal_view', { token });
@@ -132,38 +150,75 @@ function links(pane) {
     },
   });
 }
-function stopRetry(pane) {
+const retryDelays = [3000, 7000, 15000];
+const authFailed = (message) =>
+  /permission denied|authentication (?:failed|refused)|host key|fingerprint|identification has changed|too many authentication|(?:incorrect|invalid) password|密码错误|认证失败|主机指纹/i.test(message);
+const targetAvailable = (pane) =>
+  !pane.dev || sameTarget(pane.dev, device(pane.dev.id));
+const canRetry = (pane) =>
+  (app.prefs.autoReconnect ?? true) &&
+  pane.dev && !pane.resource && !pane.wsl && !pane.closed && targetAvailable(pane);
+
+function retryStatus(pane, text = '') {
+  const el = $('.retry-state', pane.el);
+  el.hidden = !text;
+  $('span', el).textContent = text;
+}
+function stopRetryClock(pane) {
   clearInterval(pane.retry);
-  $('.retry-state', pane.el).hidden = true;
+  pane.retry = null;
+}
+function cancelRetry(pane) {
+  if (!pane.retry && !pane.automatic) return;
+  pane.generation++;
+  stopRetryClock(pane);
+  retryStatus(pane);
+  pane.automatic = false;
+  clearTimeout(pane.probe);
+  if (pane.state === 'opening') invalidateOpening(pane);
+}
+function invalidateOpening(pane) {
+  const id = pane.id;
+  disconnected(pane);
+  if (id) run(() => invoke('close_session', { id }));
+}
+export function reconcileReconnects() {
+  for (const pane of panes()) {
+    if (!canRetry(pane)) cancelRetry(pane);
+    if (pane.state === 'opening' && !targetAvailable(pane)) invalidateOpening(pane);
+  }
 }
 function retry(pane) {
-  if (!app.prefs.autoReconnect || pane.attempts >= 3 || !sameTarget(pane.dev, device(pane.dev.id)))
+  if (!canRetry(pane)) return;
+  if (pane.attempts >= retryDelays.length) {
+    $('.reopen .reason', pane.el).textContent = '自动重连已尝试三次，请手动重新连接。';
     return;
-  const label = $('.retry-state', pane.el);
-  const until = Date.now() + [3000, 7000, 15000][pane.attempts++];
-  label.hidden = false;
+  }
+  const generation = pane.generation;
+  const until = Date.now() + retryDelays[pane.attempts];
   const tick = () => {
-    if (pane.closed || !app.prefs.autoReconnect || !sameTarget(pane.dev, device(pane.dev.id)))
-      return stopRetry(pane);
+    if (pane.generation !== generation) return;
+    if (!canRetry(pane)) return cancelRetry(pane);
     const seconds = Math.ceil((until - Date.now()) / 1000);
     if (seconds <= 0) {
-      stopRetry(pane);
-      connect(pane);
-      return;
+      stopRetryClock(pane);
+      pane.attempts++;
+      connect(pane, { automatic: true });
+    } else {
+      retryStatus(pane, seconds + ' 秒后重连 · ' + (pane.attempts + 1) + '/3');
     }
-    $('span', label).textContent = seconds + ' 秒后重连 · ' + pane.attempts + '/3';
   };
-  pane.retry = setInterval(tick, 500);
+  pane.retry = setInterval(tick, 250);
   tick();
 }
 function disconnected(pane, code) {
   const reconnect =
-    pane.dev &&
-    code === 255 &&
-    (pane.ready || pane.attempts > 0) &&
-    !pane.authFailed &&
-    !pane.closed;
-  if (pane.ready && Date.now() - pane.startedAt > 30000) pane.attempts = 0;
+    canRetry(pane) && code === 255 && (pane.ready || pane.automatic) && !pane.authFailed;
+  if (pane.ready && Date.now() - pane.startedAt >= 30000) pane.attempts = 0;
+  pane.generation++;
+  pane.automatic = false;
+  retryStatus(pane);
+  clearTimeout(pane.stable);
   clearTimeout(pane.followTimer);
   pane.completion.hide();
   unmirror(pane);
@@ -196,7 +251,10 @@ export async function initSessions() {
   await listen('session-end', ({ payload: { id, code } }) => {
     const pane = panes().find((p) => p.id === id);
     if (pane) disconnected(pane, code);
-    else if (ended.size < 100) ended.set(id, code);
+    else if (pendingOpens) {
+      ended.set(id, code);
+      if (ended.size > 100) ended.delete(ended.keys().next().value);
+    }
   });
 }
 export function selectTab(tab) {
@@ -227,7 +285,13 @@ function markReady(pane) {
   if (pane.closed || !pane.id || pane.ready) return;
   pane.diagnostic = '';
   pane.ready = true;
+  pane.automatic = false;
+  retryStatus(pane);
   pane.startedAt = Date.now();
+  const generation = pane.generation;
+  pane.stable = setTimeout(() => {
+    if (generation === pane.generation && pane.ready) pane.attempts = 0;
+  }, 30000);
   pane.state = 'active';
   renderBar();
   renderStatus();
@@ -241,7 +305,7 @@ function markReady(pane) {
 }
 // Inspect the displayed prompt only. Do not send commands to the interactive shell.
 function checkReady(pane) {
-  if (!pane.id || pane.ready || pane.closed || !pane.hasOutput) return;
+  if (!pane.id || pane.ready || pane.closed || !pane.hasOutput || pane.authFailed) return;
   if (!pane.dev) return markReady(pane);
   const b = pane.term.buffer.active;
   const line =
@@ -258,8 +322,11 @@ function checkReady(pane) {
     return;
   if (/[#$%>❯➜➤λ»❱]$/u.test(line) || b.type === 'alternate') markReady(pane);
   else if (!/[:?：？]$/.test(line) && !pane.probe) {
+    const generation = pane.generation;
     pane.probe = setTimeout(() => {
+      if (generation !== pane.generation) return;
       pane.probe = null;
+      if (pane.authFailed) return;
       const now = b
         .getLine(b.baseY + b.cursorY)
         ?.translateToString(true)
@@ -269,29 +336,30 @@ function checkReady(pane) {
     }, 1400);
   }
 }
-async function connect(pane) {
-  stopRetry(pane);
+async function connect(pane, { automatic = false } = {}) {
+  stopRetryClock(pane);
+  const generation = ++pane.generation;
+  if (!targetAvailable(pane)) {
+    retryStatus(pane);
+    return toast('设备已更改，请从首页重新连接', true);
+  }
+  pane.automatic = automatic;
   pane.authFailed = false;
   pane.diagnostic = '';
   pane.cwd = '';
-  if (pane.dev && !sameTarget(pane.dev, device(pane.dev.id)))
-    return toast('设备已更改，请从首页重新连接', true);
+  const current = () => !pane.closed && generation === pane.generation;
   const output = new Channel();
+  const decoder = new TextDecoder();
   output.onmessage = (bytes) => {
-    if (pane.closed || pane.output !== output || pane.state === 'offline') return;
+    if (!current()) return;
+    const outputBytes = new Uint8Array(bytes);
     if (pane.dev && !pane.ready) {
-      pane.diagnostic = (pane.diagnostic + new TextDecoder().decode(new Uint8Array(bytes))).slice(
+      pane.diagnostic = (pane.diagnostic + decoder.decode(outputBytes, { stream: true })).slice(
         -2048,
       );
-      if (
-        /permission denied|authentication failed|host key verification failed|identification has changed|too many authentication|authentication refused|密码错误|认证失败/i.test(
-          pane.diagnostic,
-        )
-      )
-        pane.authFailed = true;
+      if (authFailed(pane.diagnostic)) pane.authFailed = true;
     }
     pane.hasOutput = true;
-    const outputBytes = new Uint8Array(bytes);
     pane.term.write(outputBytes);
     if (pane.mirror?.live) pane.mirror.channel.postMessage({ output: outputBytes });
   };
@@ -300,12 +368,14 @@ async function connect(pane) {
   pane.ready = false;
   pane.panel = undefined;
   pane.docker = null;
-  pane.output = output;
   pane.state = 'opening';
   $('.reopen', pane.el).hidden = true;
+  retryStatus(pane, automatic ? '正在进行第 ' + pane.attempts + '/3 次重连…' : '');
   refit(pane);
+  let id, endedEarly, exitCode;
+  pendingOpens++;
   try {
-    const id = pane.resource
+    id = pane.resource
       ? await invoke('resource_terminal', {
           target: pane.resource.target,
           size: [pane.term.cols, pane.term.rows],
@@ -314,27 +384,36 @@ async function connect(pane) {
       : await invoke('open_session', {
           device: pane.dev?.id || (pane.wsl ? '@wsl' : ''),
           size: [pane.term.cols, pane.term.rows],
-          tmux: pane.tmux,
+          tmux: pane.tmux ? { enabled: true, key: pane.tmuxKey } : false,
           output,
         });
-    if (pane.closed) {
-      await invoke('close_session', { id });
-      return;
-    }
-    pane.id = id;
-    if (ended.has(id)) {
-      const code = ended.get(id);
-      ended.delete(id);
-      disconnected(pane, code);
-      return;
-    }
-    checkReady(pane);
-    await invoke('resize', { id, cols: pane.term.cols, rows: pane.term.rows });
-    renderStatus();
+    endedEarly = ended.has(id);
+    exitCode = ended.get(id);
+    ended.delete(id);
   } catch (error) {
-    pane.term.writeln(String(error));
-    disconnected(pane);
+    if (current()) {
+      pane.diagnostic += String(error);
+      pane.authFailed ||= authFailed(pane.diagnostic);
+      pane.term.writeln(String(error));
+      disconnected(pane, automatic ? 255 : undefined);
+    }
+    return;
+  } finally {
+    if (--pendingOpens === 0) ended.clear();
   }
+  if (!current() || !targetAvailable(pane) || (automatic && !canRetry(pane))) {
+    if (current()) disconnected(pane);
+    run(() => invoke('close_session', { id }));
+    return;
+  }
+  pane.id = id;
+  if (endedEarly) {
+    disconnected(pane, exitCode);
+    return;
+  }
+  checkReady(pane);
+  sendSize(id, pane.term.cols, pane.term.rows);
+  renderStatus();
 }
 export function openTarget(dev, key = '') {
   if (focusExisting(key, dev)) return;
@@ -378,10 +457,13 @@ export function newTab(dev, direction = '', wsl = false, options = {}) {
   el.className = 'pane';
   el.innerHTML = `<div class="pane-top"><span>${esc(options.resource?.name || dev?.name || (wsl ? 'WSL' : app.platform && app.platform !== 'windows' ? '本地终端' : 'PowerShell'))}</span>${btn('remove-pane', 'X', '关闭分屏')}</div><div class="console"></div>
    <div class="find" hidden><input placeholder="搜索终端">${btn('prev-hit', 'ArrowUp', '上一个')}${btn('next-hit', 'ArrowDown', '下一个')}${btn('hide-find', 'X', '关闭搜索')}</div>
-   <div class="reopen" hidden><small class="reason"></small><div class="retry-state line" hidden><span></span>${btn('stop-retry', null, '取消重连', '取消')}</div>${btn('reconnect', 'RotateCw', '重新连接', '重新连接')}</div>`;
+   <div class="reopen" hidden><small class="reason"></small>${btn('reconnect', 'RotateCw', '重新连接', '重新连接')}</div>
+   <div class="retry-state line" hidden><span role="status"></span>${btn('stop-retry', null, '取消重连', '取消')}</div>`;
   tab.el.append(el);
+  const appearance = terminalOptions(device(options.resource?.host.id || dev?.id) || dev);
+  applyTerminalStyle(el, appearance);
   const term = new Terminal({
-    ...terminalOptions(dev),
+    ...appearance,
     scrollback: 8000,
     allowProposedApi: false,
   });
@@ -398,7 +480,11 @@ export function newTab(dev, direction = '', wsl = false, options = {}) {
     wsl,
     resource: options.resource,
     tmux: !!dev && !!options.tmux,
+    tmuxKey: Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join(''),
     attempts: 0,
+    generation: 0,
     tunnels: new Map(),
     state: 'opening',
     input: Promise.resolve(),
@@ -408,6 +494,7 @@ export function newTab(dev, direction = '', wsl = false, options = {}) {
   tab.panes.push(pane);
   selectTab(tab);
   term.open($('.console', el));
+  pane.disposeCoords = installTermCoords(term, $('.console', el));
   if (dev)
     term.parser.registerOscHandler(7, (data) => {
       try {
@@ -475,12 +562,13 @@ export function newTab(dev, direction = '', wsl = false, options = {}) {
   };
   el.oncontextmenu = (event) => {
     event.preventDefault();
-    if (term.hasSelection()) run(() => navigator.clipboard.writeText(term.getSelection()));
+    if (term.hasSelection()) void copyText(term.getSelection());
     else run(async () => paste(await navigator.clipboard.readText()));
   };
   term.onData((data) => write(pane, data));
   term.onResize(({ cols, rows }) => {
-    if (pane.id) invoke('resize', { id: pane.id, cols, rows }).catch(() => {});
+    // Each view fits its own viewport. Only the detached window drives the PTY while open.
+    if (pane.id && !pane.mirror?.live) sendSize(pane.id, cols, rows);
     renderStatus();
   });
   term.attachCustomKeyEventHandler((e) => {
@@ -493,7 +581,7 @@ export function newTab(dev, direction = '', wsl = false, options = {}) {
     const key = e.key.toLowerCase();
     if (key === 'c' && term.hasSelection()) {
       e.preventDefault();
-      run(() => navigator.clipboard.writeText(term.getSelection()));
+      void copyText(term.getSelection());
       return false;
     }
     if (key === 'v' && e.shiftKey) {
@@ -529,7 +617,9 @@ export function closePane(pane, confirmed = false) {
     return;
   }
   if (!pane || pane.closed) return;
-  stopRetry(pane);
+  pane.generation++;
+  stopRetryClock(pane);
+  clearTimeout(pane.stable);
   clearTimeout(pane.followTimer);
   pane.closed = true;
   unmirror(pane);
@@ -537,6 +627,7 @@ export function closePane(pane, confirmed = false) {
   pane.completion.hide();
   if (pane.id) run(() => invoke('close_session', { id: pane.id }));
   pane.observer.disconnect();
+  pane.disposeCoords?.();
   pane.term.dispose();
   pane.el.remove();
   const tab = pane.tab;
@@ -592,7 +683,7 @@ export function sessionAction(action, target) {
       closePane(pane);
       break;
     case 'stop-retry':
-      stopRetry(pane);
+      cancelRetry(pane);
       break;
     case 'reconnect':
       if (pane.state !== 'offline') return;
@@ -613,10 +704,10 @@ export function sessionAction(action, target) {
       showSearch();
       break;
     case 'split-cols':
-      newTab(pane.dev, 'row', pane.wsl);
+      newTab(pane.dev, 'row', pane.wsl, { tmux: pane.tmux });
       break;
     case 'split-rows':
-      newTab(pane.dev, 'column', pane.wsl);
+      newTab(pane.dev, 'column', pane.wsl, { tmux: pane.tmux });
       break;
   }
 }

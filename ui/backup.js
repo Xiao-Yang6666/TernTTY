@@ -4,6 +4,10 @@ import {
   $,
   $$,
   app,
+  access,
+  address,
+  btn,
+  call,
   device,
   icon,
   esc,
@@ -14,14 +18,23 @@ import {
   time,
   modal,
   dialog,
+  modes,
+  uiAccess,
 } from './common.js';
-import { reload } from './app.js';
+import { reload, refreshHome } from './app.js';
+import { environmentBadge, labelFor } from './devices.js';
+import { documentBusy } from './document.js';
+import { panes } from './sessions.js';
+import { hasTransfers } from './transfers.js';
+import { sameTarget } from './workspace.js';
 import './backup.css';
 
 let ticket,
   timer,
   generation = 0,
   unlocking = false;
+let restorePreview, cancelling, wizard;
+export const pendingCredentials = new Map();
 const active = () => app.page === 'security' && app.security === 'backup';
 const choices = {
   local: '本地文件',
@@ -38,6 +51,16 @@ const options = (items) =>
     .join('');
 const request = (op, data = {}) =>
   invoke('backup_action', { request: { session: ticket?.session, op, ...data } });
+function cancelPreview() {
+  if (!restorePreview || restorePreview.saving) return cancelling || Promise.resolve();
+  restorePreview = null;
+  if (!ticket) return Promise.resolve();
+  const job = request('cancel').finally(() => {
+    if (cancelling === job) cancelling = null;
+  });
+  cancelling = job;
+  return job;
+}
 function lock(notify = true) {
   generation++;
   clearTimeout(timer);
@@ -45,6 +68,8 @@ function lock(notify = true) {
   unlocking = false;
   $('#backup')?.remove();
   ticket = null;
+  restorePreview = null;
+  cancelling = null;
   if ($('#backup-review', modal)) {
     modal.close();
     modal.innerHTML = '';
@@ -54,7 +79,21 @@ function lock(notify = true) {
 export function leaveBackup() {
   if (!active() && (ticket || unlocking)) lock();
 }
-listen('backup-locked', () => lock(false));
+listen('backup-locked', () => {
+  closeWizard();
+  lock(false);
+});
+modal.addEventListener('close', () => {
+  if (!modal.open && $('#backup-review', modal)) {
+    modal.replaceChildren();
+    run(cancelPreview);
+  }
+  if (!modal.open && $('#credential-wizard', modal)) closeWizard();
+});
+window.addEventListener('blur', closeWizard);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) closeWizard();
+});
 export function backupPage() {
   const root = $('#security-content');
   if (!root) return;
@@ -99,6 +138,7 @@ export function backupPage() {
  <div class="bk-tabs">${['创建备份', '恢复数据', '定时备份'].map((l, i) => `<button data-mode="${i}">${l}</button>`).join('')}</div>
  <div id="plan"></div>
  <form id="backup-form" class="formsection" autocomplete="off">
+ <label id="restore-mode" hidden>恢复方式<select name="restoreMode"><option value="merge">增量合并</option><option value="replace">全量还原</option></select></label>
  <label>备份位置<select name="provider">${options(choices)}</select></label>
  <div id="target"></div>
  <div id="remote" hidden><button class="btn" type="button" id="list">${icon('RefreshCw')}读取列表</button><select name="file" aria-label="选择备份文件"><option value="">请选择备份文件</option></select></div>
@@ -112,7 +152,8 @@ export function backupPage() {
   const form = $('#backup-form'),
     f = form.elements,
     submit = $('[type=submit]', form);
-  let mode = 0,
+  let page = 0,
+    restoreMode = 'merge',
     logged = '',
     busy = false;
   f.interval.value = '24';
@@ -143,7 +184,7 @@ export function backupPage() {
   function loadTarget() {
     const p = f.provider.value,
       git = ['github', 'gitee'].includes(p);
-    $('#remote').hidden = mode !== 1 || p === 'local';
+    $('#remote').hidden = page !== 1 || p === 'local';
     f.file.innerHTML = '<option value="">请选择备份文件</option>';
     $('#target').innerHTML =
       p === 'local'
@@ -178,7 +219,7 @@ export function backupPage() {
     }, '正在读取目录…');
   async function status() {
     const plan = await request('status');
-    if (!form.isConnected || mode !== 2) return;
+    if (!form.isConnected || page !== 2) return;
     $('#plan').innerHTML = plan
       ? `<div class="bk-plan"><div><strong>${esc(choices[plan.provider])} · ${esc(periods[plan.interval])}</strong> ${esc(plan.endpoint)}
  <small>下次备份 ${time(plan.next)} ${plan.last ? ' · 上次 ' + time(plan.last) + (plan.ok ? ' 成功' : ' 失败，' + esc(plan.error)) : ''}</small></div><button class="btn push" id="stop">停用计划</button></div>`
@@ -193,53 +234,76 @@ export function backupPage() {
   }
   function setMode(n) {
     if (busy) return;
-    mode = n;
+    page = n;
+    restoreMode = f.restoreMode.value = 'merge';
     for (const el of $$('.bk-tabs [data-mode]', root))
       el.setAttribute('aria-pressed', Number(el.dataset.mode) === n);
     $('#plan').innerHTML = '';
     f.repeat.parentElement.hidden = n === 1;
     f.repeat.required = n !== 1;
     $('#frequency').hidden = n !== 2;
+    $('#restore-mode').hidden = n !== 1;
     f.consent.required = n === 2;
     f.password.value = f.repeat.value = '';
     f.consent.checked = false;
-    submit.textContent = ['加密并备份', '解密并合并', '保存计划'][n];
-    $('#explain').textContent =
-      n === 1
-        ? '自动合并新增项，只有冲突时需要选择。密码登录需重新填写，密钥路径和 SSH 别名请在本机核实。'
-        : 'Zstd 最高压缩 · Argon2id + AES-256-GCM。请保管好密码，遗忘后无法找回。';
+    updateRestoreHelp();
     loadTarget();
     if (n === 2) run(status);
   }
+  function updateRestoreHelp() {
+    const replace = restoreMode === 'replace';
+    submit.textContent = ['加密并备份', replace ? '预览全量还原' : '解密并合并', '保存计划'][page];
+    $('#explain').textContent = page !== 1
+      ? 'Zstd 最高压缩 · Argon2id + AES-256-GCM。请保管好密码，遗忘后无法找回。'
+      : replace
+        ? '用备份替换本机设备、分组及相关设置。请先关闭活动终端和资源，处理未保存文档和传输。'
+        : '自动合并新增项，只有冲突时需要选择。密码登录需重新填写，密钥路径和 SSH 别名请在本机核实。';
+  }
+  f.restoreMode.onchange = () => job(async () => {
+    restoreMode = f.restoreMode.value;
+    updateRestoreHelp();
+    await cancelPreview();
+  });
   for (const el of $$('.bk-tabs [data-mode]', root))
     el.onclick = () => setMode(Number(el.dataset.mode));
   setMode(0);
   form.onsubmit = (e) => {
     e.preventDefault();
     job(async () => {
+      if (restorePreview?.saving) throw Error('正在恢复，请等待当前操作完成');
+      await cancelPreview();
+      if (!form.isConnected) return;
       const password = f.password.value;
-      if (mode !== 1 && password !== f.repeat.value) throw Error('两次输入的密码不一致');
-      if (mode === 1 && f.provider.value !== 'local' && !f.file.value)
+      if (page !== 1 && password !== f.repeat.value) throw Error('两次输入的密码不一致');
+      if (page === 1 && f.provider.value !== 'local' && !f.file.value)
         throw Error('请先读取并选择备份');
-      const result = await request(['save', 'open', 'schedule'][mode], {
+      const result = await request(['save', 'open', 'schedule'][page], {
         target: target(),
         password,
         file: f.file.value,
         interval: Number(f.interval.value),
+        ...(page === 1 ? { mode: restoreMode } : {}),
       });
       if (!result || !form.isConnected) return;
       f.password.value = f.repeat.value = '';
-      if (mode === 1) {
-        if (result.conflicts.length) return review(result);
-        return applyMerge(result.challenge, {});
+      if (page === 1) {
+        restorePreview = { challenge: result.challenge, mode: restoreMode, saving: false };
+        if (!result.challenge || (result.mode ?? 'merge') !== restoreMode) {
+          await cancelPreview();
+          throw Error('当前版本无法按所选方式恢复，请重新预览');
+        }
+        if (restoreMode === 'replace') return reviewReplace(result, restorePreview);
+        if (result.conflicts.length) return review(result, restorePreview);
+        return applyRestore(restorePreview, {});
       }
-      if (mode === 2) {
+      if (page === 2) {
         await status();
         f.consent.checked = false;
         toast('定时备份已启用');
         return;
       }
       if (result.public) {
+        restorePreview = { challenge: result.challenge, saving: false };
         dialog(
           '请再次确认公开仓库',
           `<div id="backup-review"><p class="danger">任何人都能下载加密包并长期保留副本。建议返回改用私有仓库。</p>${field('输入 ' + result.public + ' 确认公开上传', 'repo', '', '', 'text', true)}</div>`,
@@ -250,16 +314,128 @@ export function backupPage() {
               challenge: result.challenge,
               confirm: d.get('repo'),
             });
+            restorePreview = null;
             toast('已上传加密包 · ' + bytes(done.size));
           },
         );
         return;
       }
       toast('已备份 · ' + bytes(result.size));
-    }, ['压缩并加密中…', '正在解密…', '保存计划中…'][mode]);
+    }, ['压缩并加密中…', '正在解密…', '保存计划中…'][page]);
   };
 }
+
+export function refreshCredentialWizard() {
+  for (const id of pendingCredentials.keys()) {
+    if (!device(id)) pendingCredentials.delete(id);
+  }
+  if (wizard?.dev && !sameTarget(wizard.dev, device(wizard.dev.id))) {
+    pendingCredentials.delete(wizard.dev.id);
+    closeWizard();
+    toast('当前设备已更改或移除，请在首页核对剩余设备');
+  }
+}
+function closeWizard() {
+  wizard = null;
+  if (!$('#credential-wizard', modal)) return;
+  $('[name=password]', modal).value = '';
+  modal.close();
+  modal.replaceChildren();
+}
+function credentialWizard(items) {
+  const ids = [...new Set(items.map(({ id }) => id))];
+  if (modal.open) {
+    toast(ids.length + ' 台设备待补密码，可在首页继续');
+    return;
+  }
+  const flow = (wizard = { index: 0, dev: null, saved: 0 });
+  function next() {
+    if (wizard !== flow) return;
+    for (; flow.index < ids.length; flow.index++) {
+      const id = ids[flow.index];
+      const latest = device(id);
+      if (latest && pendingCredentials.has(id)) {
+        step(latest, pendingCredentials.get(id));
+        return;
+      }
+    }
+    closeWizard();
+    const skipped = ids.filter((id) => pendingCredentials.has(id)).length;
+    toast('已补录 ' + flow.saved + ' 台设备' + (skipped ? ' · ' + skipped + ' 台可稍后在首页补录' : ''));
+  }
+  function step(dev, reason) {
+    flow.dev = dev;
+    const credential = dev.auth === 'key' ? '私钥口令' : dev.auth === 'config' ? 'SSH 配置登录密码或口令' : '登录密码';
+    const issue = reason === 'decryptFailed'
+      ? '本机无法解密已保存凭据。钥匙串暂时锁定时，可以先跳过。'
+      : '此设备缺少登录凭据。';
+    dialog(
+      ids.length + ' 台设备待补密码',
+      `<section id="credential-wizard">
+        <small role="status">第 ${flow.index + 1} / ${ids.length} 台</small>
+        <div class="line"><strong class="break">${esc(dev.name)}</strong>${environmentBadge(dev)}</div>
+        <p class="break">${esc(labelFor(dev.group))} · ${esc(address(dev))}</p>
+        <p>${issue}</p>${field(credential, 'password', '', '', 'password', true)}
+        <div class="line">${btn('wizard-skip', null, '跳过此设备', '跳过此设备')}${btn('wizard-later', null, '稍后补录', '稍后补录')}</div>
+      </section>`,
+      '保存凭据',
+      async (form) => {
+        const input = $('[name=password]', modal);
+        const submitError = '无法保存凭据，请核对设备设置或稍后重试';
+        let latest;
+        try {
+          const snapshot = await call('snapshot');
+          latest = snapshot.devices.find(({ id }) => id === dev.id);
+        } catch {
+          throw Error(submitError);
+        }
+        if (wizard !== flow || !modal.open || !input.isConnected) return false;
+        if (!sameTarget(dev, latest) || !sameTarget(dev, device(dev.id))) {
+          pendingCredentials.delete(dev.id);
+          input.value = '';
+          toast('设备已更改或移除，已跳过');
+          flow.dev = null;
+          flow.index++;
+          try {
+            await reload();
+          } finally {
+            next();
+          }
+          return false;
+        }
+        try {
+          await call('save_credential', { id: dev.id, device: latest, password: form.get('password') });
+        } catch {
+          throw Error(submitError);
+        }
+        input.value = '';
+        const current = device(dev.id);
+        if (sameTarget(dev, current)) {
+          current.saved = true;
+          pendingCredentials.delete(dev.id);
+          refreshHome();
+        }
+        if (wizard !== flow || !modal.open || !input.isConnected) return false;
+        flow.saved++;
+        flow.index++;
+        next();
+        return false;
+      },
+    );
+    const input = $('[name=password]', modal);
+    input.focus();
+    $('[data-act=wizard-skip]', modal).onclick = () => {
+      if ($('[type=submit]', modal).disabled) return;
+      input.value = '';
+      flow.index++;
+      next();
+    };
+    $('[data-act=wizard-later]', modal).onclick = closeWizard;
+  }
+  next();
+}
 const labels = {
+  id: '设备标识',
   host: '主机',
   user: '账号',
   port: '端口',
@@ -285,21 +461,134 @@ const labels = {
   autoFiles: '自动打开文件',
   restore: '恢复会话',
   metrics: '性能',
+  environment: '环境',
+  autoReconnect: '自动重连',
+  approvalTtl: '审批等待时间',
+  dockRight: '面板右置',
+  scale: '界面缩放',
+  highContrast: '高对比度',
+  language: '语言',
+  shortcuts: '快捷键',
+  timeout: '连接超时',
+  keepalive: '连接保活',
+  font_size: '设备终端字号',
+  color_scheme: '设备终端配色',
+  ui_access: '页面操作级别',
+  access: 'MCP 访问级别',
+  mode: '审批模式',
+  root: 'MCP 文件根目录',
+  allow: '自动允许清单',
+  saved: '已保存凭据',
+  parent: '上级分组',
+  workspaces: '工作空间',
+  directories: '远程目录收藏',
+  'docker-stars': '容器星标',
+  widgets: '状态栏小组件',
+  shell: 'SSH 与本地终端常用命令',
+  powershell: 'PowerShell 常用命令',
 };
-async function applyMerge(challenge, choices) {
-  const done = await request('merge', { challenge, choices });
-  lock();
+const labelForKey = (key) => Object.hasOwn(labels, key)
+  ? labels[key]
+  : '设置项 ' + String(key).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
+const displayValues = {
+  auth: { password: '密码', key: '私钥', agent: 'SSH Agent', config: 'SSH 配置' },
+  environment: { dev: '开发', test: '测试', prod: '生产' },
+  access,
+  ui_access: uiAccess,
+  mode: modes,
+};
+function describeValue(key, value) {
+  const dict = displayValues[key];
+  if (dict && typeof value === 'string' && Object.hasOwn(dict, value)) return dict[value];
+  if (typeof value === 'boolean') return value ? '是' : '否';
+  if (value == null || value === '') return '—';
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+function replaceBlocked() {
+  const blockers = [];
+  if (documentBusy()) blockers.push('保存或关闭正在读写的文档');
+  if (hasTransfers()) blockers.push('完成或取消传输');
+  if (panes().some((p) => p.state !== 'offline' || p.retry))
+    blockers.push('关闭活动或正在重连的终端');
+  if ($('#drawer:not([hidden]) :is(.resource-bar, #docker-body)'))
+    blockers.push('关闭正在使用的资源');
+  return blockers.length ? '请先' + blockers.join('、') + '。' : '';
+}
+async function applyRestore(preview, choices, confirm) {
+  if (preview !== restorePreview || preview.saving || !ticket) return false;
+  const replace = preview.mode === 'replace';
+  if (replace) {
+    if (confirm !== 'REPLACE') throw Error('请输入完全一致的 REPLACE');
+    const blocked = replaceBlocked();
+    if (blocked) throw Error(blocked);
+  }
+  preview.saving = true;
+  const session = ticket.session;
+  let done;
+  try {
+    done = await request('merge', {
+      challenge: preview.challenge,
+      mode: preview.mode,
+      ...(replace ? { confirm } : { choices }),
+    });
+  } catch (error) {
+    if (restorePreview === preview) {
+      preview.saving = false;
+      if ($('#backup-review', modal)) modal.close();
+      await cancelPreview().catch(() => {});
+    }
+    toast(String(error) + ' · 请重新预览备份', true);
+    return false;
+  }
+  if (ticket?.session === session) lock();
+  if (replace && done?.mode !== 'replace') {
+    await reload();
+    toast('后端未确认全量还原，请核对恢复结果', true);
+    return false;
+  }
+  if (replace) {
+    for (const key of Object.keys(localStorage)) {
+      if (key === 'workspaces' || key === 'language' || /^(directories|docker-stars):/.test(key))
+        localStorage.removeItem(key);
+    }
+  }
+  const items = done.needCredentials || [];
+  if (replace || Array.isArray(done.needCredentials)) pendingCredentials.clear();
+  for (const { id, reason } of items) pendingCredentials.set(id, reason);
   await reload();
   toast(
-    '已合并 · 新增 ' +
+    (replace ? '已全量还原' : '已合并') + ' · 新增 ' +
       done.added +
       ' 台，更新 ' +
       done.updated +
       ' 台' +
-      (done.plugins ? ' · 插件页有 ' + done.plugins + ' 个待安装' : ''),
+      (done.plugins ? ' · 插件页有 ' + done.plugins + ' 个待安装' : '') +
+      (done.snapshotName ? ' · 本机安全快照 ' + done.snapshotName : '') +
+      (done.warnings?.length ? ' · ' + done.warnings.join('；') : ''),
   );
+  if (items.length && !document.hidden) credentialWizard(items);
 }
-function review(result) {
+function reviewReplace({ summary, localCounts }, preview) {
+  const count = (name, key) =>
+    `<tr><th scope="row">${name}</th><td>${esc(localCounts?.[key] ?? '—')}</td><td>${esc(summary?.[key] ?? '—')}</td></tr>`;
+  dialog(
+    '确认全量还原',
+    `<section id="backup-review" class="replace-review">
+      <p class="danger"><strong>全量还原会替换本机设备、分组和相关设置。</strong></p>
+      <table class="restore-counts"><thead><tr><th scope="col">项目</th><th scope="col">本机</th><th scope="col">备份</th></tr></thead>
+        <tbody>${count('设备', 'devices')}${count('分组', 'groups')}${count('插件', 'plugins')}</tbody></table>
+      <p>现有登录密码和私钥口令会清除。页面权限会重置为只读，MCP 权限会关闭。</p>
+      <p>还原前会在本机创建安全快照。快照保留本机数据，请妥善保管。</p>
+      ${field('输入 REPLACE 确认全量还原', 'replaceConfirm', '', 'REPLACE', 'text', true)}
+    </section>`,
+    '确认全量还原',
+    (data) => applyRestore(preview, {}, data.get('replaceConfirm')),
+    true,
+  );
+  $('[type=submit]', modal).classList.add('danger');
+  $('[name=replaceConfirm]', modal).focus();
+}
+function review(result, preview) {
   const { conflicts, summary } = result;
   function describe(a, b) {
     if (a?.tabs)
@@ -311,19 +600,14 @@ function review(result) {
         a.tabs
           .map(
             (x) =>
-              x.title || x.panes.map((p) => device(p.id)?.name || p.id || '本地终端').join(' / '),
+              x.title || (x.panes || []).map((p) => device(p.id)?.name || p.id || '本地终端').join(' / '),
           )
           .join('，')
       );
     if (a && typeof a === 'object' && !Array.isArray(a))
-      return Object.keys(a)
-        .filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]))
-        .map(
-          (k) =>
-            (labels[k] || k) +
-            ' ' +
-            (typeof a[k] === 'boolean' ? (a[k] ? '是' : '否') : a[k] || '—'),
-        )
+      return [...new Set([...Object.keys(a), ...Object.keys(b || {})])]
+        .filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b?.[k]))
+        .map((k) => labelForKey(k) + ' ' + describeValue(k, a[k]))
         .join(' · ');
     if (typeof a === 'boolean') return a ? '开启' : '关闭';
     if (Array.isArray(a))
@@ -349,7 +633,7 @@ function review(result) {
      (
        c,
        i,
-     ) => `<fieldset><legend>${esc(c.key.startsWith('p:') ? labels[c.name] || c.name : c.name)}</legend>
+     ) => `<fieldset><legend>${esc(c.key.startsWith('p:') ? labelForKey(c.name) : c.name)}</legend>
  ${['local', 'backup'].map((v, j) => `<label><input required type="radio" name="c${i}" value="${v}"><span>${j ? '用备份覆盖' : '保留本地'}<small>${esc(describe(j ? c.incoming : c.local, j ? c.local : c.incoming))}</small></span></label>`).join('')}</fieldset>`,
    )
    .join('')}
@@ -359,7 +643,7 @@ function review(result) {
       const choices = Object.fromEntries(
         conflicts.map((c, i) => [c.key, data.get('c' + i) === 'backup']),
       );
-      await applyMerge(result.challenge, choices);
+      return applyRestore(preview, choices);
     },
     true,
   );

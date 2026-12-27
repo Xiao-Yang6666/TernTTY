@@ -27,12 +27,6 @@ jobs:
         os: [windows-2025, ubuntu-22.04, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os == 'macos-15' && inputs.cross_arm64 && 'macos-15-intel' || matrix.os }}
     timeout-minutes: 55
-    env:
-      CARGO_PROFILE_RELEASE_STRIP: debuginfo
-      CARGO_TERM_COLOR: never
-      TERN_GOOGLE_CLIENT_ID: ${{ vars.TERN_GOOGLE_CLIENT_ID }}
-      TERN_GOOGLE_CLIENT_SECRET: ${{ secrets.TERN_GOOGLE_CLIENT_SECRET }}
-      TERN_MICROSOFT_CLIENT_ID: ${{ vars.TERN_MICROSOFT_CLIENT_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,44 +35,59 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      - if: runner.os == 'Linux'
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev
-      - name: Select stable Rust
-        run: rustup update stable && rustup default stable
-      - name: Build UI and verify plugin signatures
-        run: npm ci && npm run build && node --test tests/extensions.test.mjs
-      - name: Test Docker analysis and backup format
-        run: cargo test --locked --release -p tern-backup
-      - if: runner.os == 'Linux'
-        run: python3 -B tests/docker_logs.py
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev openssh-client gnome-keyring dbus-x11 docker.io
+      - name: Select stable Rust and components
+        shell: bash
+        run: rustup update stable && rustup default stable && rustup component add rustfmt clippy
+      - name: Build UI and verify release metadata
+        shell: bash
+        run: |
+          npm ci
+          npm run build
+          node packaging/check-release.mjs
+          node --test tests/extensions.test.mjs tests/release.test.mjs
+      - name: Rust format, lint and tests
+        shell: bash
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --release --locked -- -D warnings
+          cargo test --locked --release -p tern-backup
+          cargo test --locked --release -p terntty
+      - name: Linux Docker and isolated session checks
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          docker info
+          docker pull alpine:3.23
+          python3 -B tests/docker_logs.py
+          python3 -B tests/docker_files.py
+          dbus-run-session -- bash -c 'export HOME="$RUNNER_TEMP/test-home"; export XDG_RUNTIME_DIR="$RUNNER_TEMP/test-runtime"; mkdir -p "$HOME" "$XDG_RUNTIME_DIR"; cargo test --locked --release --workspace'
       - name: Build desktop executable
         if: matrix.os != 'macos-15' || inputs.cross_arm64 == false
+        shell: bash
         run: cargo build --release --locked
       - name: Cross-compile Apple Silicon on Intel
         if: matrix.os == 'macos-15' && inputs.cross_arm64
+        shell: bash
         run: |
           rustup target add aarch64-apple-darwin
           MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release --locked --target aarch64-apple-darwin
           echo 'TERN_MAC_TARGET=aarch64-apple-darwin' >> "$GITHUB_ENV"
-      - name: Windows tests and installer
+          echo 'ARM target was cross-compiled and was not run natively.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Windows UI, screenshots and installer
         if: runner.os == 'Windows'
-        env:
-          TERN_WINDOWS_CERT_SHA1: ${{ vars.TERN_WINDOWS_CERT_SHA1 }}
         shell: pwsh
         run: |
           $env:TERN_PREVIEW = Join-Path $env:RUNNER_TEMP 'tern-screenshots'
           node tests/ui.mjs
           if ($LASTEXITCODE) { exit 1 }
+          node tests/term-selection.mjs
+          if ($LASTEXITCODE) { exit 1 }
           node tests/screenshots.mjs
-          if ($LASTEXITCODE) { exit 1 }
-          rustup component add clippy rustfmt
-          cargo fmt --all --check
-          if ($LASTEXITCODE) { exit 1 }
-          cargo clippy --workspace --all-targets --release --locked -- -D warnings
-          if ($LASTEXITCODE) { exit 1 }
-          cargo test --locked --release -p terntty
           if ($LASTEXITCODE) { exit 1 }
           choco install nsis -y --no-progress
           if ($LASTEXITCODE) { exit 1 }
@@ -86,14 +95,13 @@ jobs:
           ./packaging/test-upgrade.ps1
       - name: Debian package
         if: runner.os == 'Linux'
+        shell: bash
         run: |
           bash packaging/linux.sh
           dpkg-deb --info release/*.deb
       - name: macOS disk image
         if: runner.os == 'macOS'
-        env:
-          APPLE_SIGN_IDENTITY: ${{ vars.APPLE_SIGN_IDENTITY }}
-          APPLE_NOTARY_PROFILE: ${{ vars.APPLE_NOTARY_PROFILE }}
+        shell: bash
         run: bash packaging/macos.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -116,29 +124,38 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef833 # v8.0.2
         with:
           pattern: TernTTY-*
           path: packages
           merge-multiple: true
-      - name: Verify complete release set
+      - name: Verify metadata and release notes
+        shell: bash
+        run: |
+          cp CHANGELOG.md "$RUNNER_TEMP/notes.md"
+          node packaging/check-release.mjs --notes "$RUNNER_TEMP/notes.md"
+      - name: Verify complete release set and hashes
+        shell: bash
         run: |
           version=$(jq -r .version tauri.conf.json)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test "$(grep -m1 '^version =' Cargo.toml | cut -d '"' -f 2)" = "$version"
-          echo "VERSION=$version" >> "$GITHUB_ENV"
           cd packages
           for name in Linux-amd64.deb macOS-arm64.dmg macOS-x86_64.dmg Windows-x64-Setup.exe Windows-x64-Portable.zip source.zip; do
             test -s "TernTTY-$version-$name"
           done
-          test "$(find . -type f | wc -l)" = 6
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 6
           for zip in *.zip; do unzip -tq "$zip"; done
           sha256sum TernTTY-* > SHA256SUMS.txt
           cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Create draft from the tested commit
         if: inputs.draft && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           gh release create "v$VERSION" packages/* --draft --target "$GITHUB_SHA" \
-            --title "TernTTY v$VERSION" --notes-file CHANGELOG.md
+            --title "TernTTY v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"

@@ -5,7 +5,7 @@
   <p>
     <a href="https://github.com/Xiao-Yang6666/TernTTY/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Xiao-Yang6666/TernTTY?style=flat-square&color=37b898&label=download"></a>
     <a href="https://github.com/Xiao-Yang6666/TernTTY/actions/workflows/release.yml"><img alt="Desktop build" src="https://img.shields.io/github/actions/workflow/status/Xiao-Yang6666/TernTTY/release.yml?style=flat-square&label=desktop"></a>
-    <a href="LICENSE"><img alt="MITNC-1.0" src="https://img.shields.io/badge/license-MITNC--1.0-red?style=flat-square"></a>
+    <a href="LICENSE"><img alt="MITNC-1.0" src="https://img.shields.io/badge/license-MITNC--1.0-7e8cda?style=flat-square"></a>
     <img alt="Rust and Tauri" src="https://img.shields.io/badge/Rust-Tauri_2-303743?style=flat-square&logo=rust">
   </p>
   <p><a href="README.md">简体中文</a> · English</p>
@@ -56,6 +56,10 @@ Windows Setup creates a desktop shortcut by default. Background startup is opt-i
 
 Encrypted backups support local storage, WebDAV, OneDrive, Google Drive, GitHub and Gitee. Cloud drives require desktop OAuth configuration. Use private repositories. Named workspaces, language, remote folder bookmarks and container stars are included. Restore merges additions and asks about conflicts. SSH passwords, private key contents, MCP tokens and plugin binaries stay out of the archive. Reinstall and authorize plugins separately.
 
+Windows Setup and Portable builds use the signed `Portable.zip` for in-place replacement and restart after the update. Linux and macOS users manually install packages after checking SHA-256. For offline restore, fully exit the app, keep the database and all sidecar files together, validate the snapshot in an isolated directory, and never combine a new database with an old WAL. Credentials remain tied to the original system account, and a local safety snapshot is not a cross-device backup.
+
+MCP exposes fixed templates and paths under each device root. Approval tickets default to 90 seconds and accept settings from 30 through 300 seconds, with at most 24 pending tickets. Device listings include environment and risk capabilities, while tray notifications open the approval page without approving a request. Network reconnect is off by default and retries at most three times after 3, 7 and 15 seconds. tmux sessions are isolated by pane key.
+
 ## Develop
 
-Install stable Rust, Node.js 22 and [platform dependencies](docs/guide.md#发行包构建), then run `npm ci` and `npm run dev`. See [contributing](CONTRIBUTING.md), [plugin examples](https://github.com/Xiao-Yang6666/TernTTY-Plugins/tree/main/plugins/overview), [security](SECURITY.md) and [MITNC-1.0](LICENSE).
+Install stable Rust, Node.js 22 and [platform dependencies](docs/guide.md#发行包构建), then run `npm ci` and `npm run dev`. See [contributing](CONTRIBUTING.md), [plugin examples](https://github.com/Xiao-Yang6666/TernTTY-Plugins/tree/main/plugins/overview), [security](SECURITY.md) and the [MITNC-1.0 license](LICENSE).

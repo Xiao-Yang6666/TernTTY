@@ -1,6 +1,6 @@
 use crate::{
     plugins::mcp_tools,
-    policy::{self, Action, Decision},
+    policy::{self, Action, Decision, QueryPlan},
     sftp::Sftp,
     ssh,
     store::{Access, Store, now, protect, uid},
@@ -17,10 +17,11 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     io::{BufRead, Write},
+    sync::atomic::{AtomicU64, Ordering},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot, watch};
 
 const ADDRESS: &str = if cfg!(debug_assertions) {
     "127.0.0.1:17843"
@@ -30,7 +31,99 @@ const ADDRESS: &str = if cfg!(debug_assertions) {
 pub fn endpoint() -> String {
     format!("http://{ADDRESS}/mcp")
 }
-const TTL: u64 = 90;
+pub const DEFAULT_APPROVAL_TTL: u64 = 90;
+pub const MAX_APPROVAL_TTL: u64 = 300;
+pub const BRIDGE_TTL: u64 = 360;
+
+pub fn approval_ttl(prefs: &Value) -> u64 {
+    prefs["approvalTtl"]
+        .as_u64()
+        .filter(|value| (30..=MAX_APPROVAL_TTL).contains(value))
+        .unwrap_or(DEFAULT_APPROVAL_TTL)
+}
+
+struct IdleSftp {
+    client: Sftp,
+    device: crate::store::Device,
+    last_used: Instant,
+}
+
+/// MCP-only SFTP connections. UI transfer connections deliberately never enter this pool.
+pub struct McpSftpPool {
+    idle: Mutex<HashMap<(String, u64), IdleSftp>>,
+    permits: Arc<Semaphore>,
+    max_idle: usize,
+    idle_ttl: Duration,
+    epoch: AtomicU64,
+    revoked: watch::Sender<u64>,
+}
+
+impl McpSftpPool {
+    pub fn new() -> Arc<Self> {
+        let (revoked, _) = watch::channel(0);
+        Arc::new(Self {
+            idle: Mutex::new(HashMap::new()),
+            permits: Arc::new(Semaphore::new(8)),
+            max_idle: 8,
+            idle_ttl: Duration::from_secs(120),
+            epoch: AtomicU64::new(0),
+            revoked,
+        })
+    }
+
+    fn take(&self, key: &(String, u64), device: &crate::store::Device) -> Option<Sftp> {
+        let mut idle = self.idle.lock().ok()?;
+        let entry = idle.remove(key)?;
+        if entry.last_used.elapsed() >= self.idle_ttl || !entry.device.same_connection(device) {
+            return None;
+        }
+        Some(entry.client)
+    }
+
+    fn put(&self, key: (String, u64), device: crate::store::Device, client: Sftp) {
+        let mut idle = self.idle.lock().unwrap();
+        if idle.len() >= self.max_idle
+            && let Some(oldest) = idle
+                .iter()
+                .min_by_key(|(_, value)| value.last_used)
+                .map(|(key, _)| key.clone())
+        {
+            idle.remove(&oldest);
+        }
+        idle.insert(
+            key,
+            IdleSftp {
+                client,
+                device,
+                last_used: Instant::now(),
+            },
+        );
+    }
+
+    fn invalidate(&self, epoch: u64) {
+        self.epoch.store(epoch, Ordering::Release);
+        self.idle.lock().unwrap().clear();
+        let _ = self.revoked.send(epoch);
+    }
+
+    fn subscribe(&self) -> watch::Receiver<u64> {
+        self.revoked.subscribe()
+    }
+
+    async fn connect(&self, device: &crate::store::Device, secret: &str) -> Result<Sftp> {
+        let permit = self.permits.clone().acquire_owned().await?;
+        let result = Sftp::connect(device, secret).await;
+        drop(permit);
+        result
+    }
+
+    pub fn prune(&self) {
+        self.idle
+            .lock()
+            .unwrap()
+            .retain(|_, value| value.last_used.elapsed() < self.idle_ttl);
+    }
+}
 
 pub struct Pending {
     pub info: Value,
@@ -43,6 +136,7 @@ pub struct Backend {
     pub token: String,
     pub error: String,
     pub epoch: u64,
+    pub pool: Arc<McpSftpPool>,
     next_ticket: u64,
 }
 impl Backend {
@@ -75,12 +169,16 @@ impl Backend {
             token,
             error,
             epoch: 0,
+            pool: McpSftpPool::new(),
             next_ticket: 0,
         })
     }
     pub fn invalidate(&mut self) {
         self.epoch += 1;
-        self.pending.clear();
+        for (_, item) in self.pending.drain() {
+            let _ = item.sender.send(false);
+        }
+        self.pool.invalidate(self.epoch);
     }
     pub fn set_enabled(&mut self, value: bool, rotate: bool) -> Result<()> {
         if !value && self.error.starts_with("MCP 端口占用") {
@@ -175,13 +273,32 @@ fn tools(db: &Store) -> Result<Value> {
     list.extend(mcp_tools::schemas(db)?);
     Ok(json!({"tools":list}))
 }
+
+fn approval_prefs(db: &Store) -> Value {
+    db.get("prefs")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_else(|| json!({}))
+}
+
+fn capability_risks(access: Access) -> Vec<&'static str> {
+    match access {
+        Access::Off => vec![],
+        Access::Read => vec!["query"],
+        Access::Write => vec!["query", "change", "overwrite"],
+        Access::All => vec!["query", "change", "overwrite", "service"],
+    }
+}
 async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
     let name = params["name"].as_str().context("缺少工具名称")?;
     if name == "list_devices" {
         let app = hub.lock().unwrap();
         ensure!(app.enabled && app.epoch == epoch, "授权已变更");
         let devices:Vec<_>=app.db.devices()?.into_iter().filter(|dev|dev.access!=Access::Off).map(|dev|{
-            json!({"device":dev.id,"name":dev.name,"access":dev.access,"approval":dev.mode,"root":dev.root})
+            json!({"device":dev.id,"name":dev.name,"access":dev.access,"approval":dev.mode,"root":dev.root,
+                "environment":dev.environment,"risk":capability_risks(dev.access),
+                "metadata":{"risk":"设备可请求的风险类别，具体动作仍需审批","environment":"设备环境标签"}})
         }).collect();
         app.db.log("MCP", "list_devices", "已查询")?;
         return Ok(
@@ -223,7 +340,9 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
         } else {
             action.summary()
         };
-        let wait = match policy::decide(&dev, &action) {
+        let decision = policy::decide(&dev, &action);
+        let risk = action.check(&dev).ok();
+        let wait = match decision {
             Decision::Deny(reason) => {
                 app.db
                     .log(&dev.name, &summary, &format!("已拦截 · {reason}"))?;
@@ -239,8 +358,13 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
                 let (sender, rx) = oneshot::channel();
                 let key = uid();
                 app.next_ticket += 1;
+                let ttl = approval_ttl(&approval_prefs(&app.db));
                 let info = json!({"id":key,"order":app.next_ticket,"device":dev.name,"host":dev.host,"summary":summary,"reason":reason,
-                    "plugin":grant.as_ref().map(|g|&g.plugin),"expires":now()+TTL,"action":action,"access":dev.access,"mode":dev.mode});
+                    "plugin":grant.as_ref().map(|g|&g.plugin),"expires":now()+ttl,"environment":dev.environment,
+                    "risk":risk,"action":action,"access":dev.access,"mode":dev.mode});
+                let expires = info["expires"]
+                    .as_u64()
+                    .unwrap_or(now() + DEFAULT_APPROVAL_TTL);
                 app.db.log(&dev.name, &summary, "待确认")?;
                 app.pending.insert(key.clone(), Pending { info, sender });
                 Some((
@@ -249,13 +373,16 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
                         id: key,
                     },
                     rx,
+                    expires,
                 ))
             }
         };
         (dev, secret, wait, grant, action, summary)
     };
-    if let Some((_ticket, rx)) = waiting {
-        let outcome = match tokio::time::timeout(Duration::from_secs(TTL), rx).await {
+    if let Some((_ticket, rx, expires)) = waiting {
+        let remaining = expires.saturating_sub(now());
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(remaining);
+        let outcome = match tokio::time::timeout_at(deadline, rx).await {
             Ok(Ok(true)) => "批准一次",
             Ok(Ok(false)) => "已拒绝",
             Ok(Err(_)) => "授权变更，审批取消",
@@ -294,11 +421,41 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
                 // Structured IDs without exposing untruncated command lines.
                 crate::docker::collect(&dev, &secret, &crate::docker::Operation::List).await
             }
-            Action::Exec { command } => ssh::exec(&dev, &secret, command).await,
+            Action::Exec { command } => match policy::parse_query(command)? {
+                Some(QueryPlan::File(query)) => {
+                    let pool = hub.lock().unwrap().pool.clone();
+                    let mut client = match pool.take(&(dev.id.clone(), epoch), &dev) {
+                        Some(client) => client,
+                        None => pool.connect(&dev, &secret).await?,
+                    };
+                    let mut revoked = pool.subscribe();
+                    tokio::select! {
+                        result = client.query_file(&query) => {
+                            let value = result?;
+                            if hub.lock().unwrap().epoch == epoch { pool.put((dev.id.clone(), epoch), dev.clone(), client); }
+                            Ok(value)
+                        }
+                        _ = revoked.changed() => bail!("设备授权已撤销"),
+                    }
+                }
+                Some(QueryPlan::System { .. }) | None => ssh::exec(&dev, &secret, command).await,
+            },
             _ => {
-                let mut client = Sftp::connect(&dev, &secret).await?;
+                let pool = hub.lock().unwrap().pool.clone();
+                let mut client = match pool.take(&(dev.id.clone(), epoch), &dev) {
+                    Some(client) => client,
+                    None => pool.connect(&dev, &secret).await?,
+                };
+                let mut revoked = pool.subscribe();
                 ensure!(hub.lock().unwrap().epoch == epoch, "设备授权已撤销");
-                client.agent(&action).await
+                tokio::select! {
+                    result = client.agent(&action) => {
+                        let value = result?;
+                        if hub.lock().unwrap().epoch == epoch { pool.put((dev.id.clone(), epoch), dev.clone(), client); }
+                        Ok(value)
+                    }
+                    _ = revoked.changed() => bail!("设备授权已撤销"),
+                }
             }
         }
     };
@@ -419,7 +576,7 @@ pub fn bridge() -> Result<()> {
     let client = reqwest::blocking::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(150))
+        .timeout(Duration::from_secs(BRIDGE_TTL))
         .build()?;
     let mut stdout = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
@@ -449,6 +606,19 @@ pub fn bridge() -> Result<()> {
 mod tests {
     use super::*;
     use crate::store::{Device, Mode};
+
+    #[test]
+    fn approval_ttl_uses_safe_bounds_and_default() {
+        assert_eq!(approval_ttl(&json!({})), DEFAULT_APPROVAL_TTL);
+        assert_eq!(approval_ttl(&json!({"approvalTtl": 30})), 30);
+        assert_eq!(approval_ttl(&json!({"approvalTtl": 300})), 300);
+        for value in [0, 29, 301, u64::MAX] {
+            assert_eq!(
+                approval_ttl(&json!({"approvalTtl": value})),
+                DEFAULT_APPROVAL_TTL
+            );
+        }
+    }
     #[tokio::test]
     #[ignore = "仅限指定的一次性容器"]
     async fn remote_container_roundtrip() -> Result<()> {

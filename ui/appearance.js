@@ -11,7 +11,18 @@ const widgetsBuiltIn = [
   { api: 1, kind: 'widget', id: 'tern.clock', name: '本地时间', widget: 'local-clock' },
   { api: 1, kind: 'widget', id: 'tern.duration', name: '会话时长', widget: 'session-duration' },
 ];
-const fonts = ['Cascadia Mono', 'Consolas', 'JetBrains Mono', 'Cascadia Code', 'Lucida Console'];
+const fonts = [
+  'Cascadia Mono',
+  'Consolas',
+  'JetBrains Mono',
+  'Cascadia Code',
+  'Fira Code',
+  'Sarasa Mono SC',
+  'SF Mono',
+  'Menlo',
+  'DejaVu Sans Mono',
+  'Lucida Console',
+];
 const cursors = { block: '方块', bar: '竖线', underline: '下划线' };
 const prompts = { native: '系统默认', compact: '短路径', clock: '时间与路径' };
 const ansiNames = [
@@ -101,7 +112,8 @@ export function terminalOptions(dev) {
   const prefs = app.prefs;
   return {
     theme: palette,
-    fontFamily: '"' + prefs.typeface + '",Consolas,"Microsoft YaHei UI",monospace',
+    fontFamily:
+      '"' + prefs.typeface + '",Consolas,Menlo,"DejaVu Sans Mono","Microsoft YaHei UI",monospace',
     fontSize: dev?.font_size || prefs.font,
     lineHeight: prefs.lineHeight,
     fontWeight: prefs.bold ? 'bold' : 'normal',
@@ -109,6 +121,14 @@ export function terminalOptions(dev) {
     cursorBlink: prefs.blink !== false,
     minimumContrastRatio: 4.5,
   };
+}
+// Keep command inputs and the space around xterm in sync with the effective palette.
+export function applyTerminalStyle(el, options) {
+  const { theme, fontFamily, fontSize, lineHeight, fontWeight } = options;
+  el.style.setProperty('--terminal', theme.background);
+  el.style.setProperty('--term-fg', theme.foreground);
+  el.style.setProperty('--term-cursor', theme.cursor);
+  el.style.setProperty('--term-font', `${fontWeight} ${fontSize}px/${lineHeight} ${fontFamily}`);
 }
 let lastMode;
 function apply() {
@@ -125,7 +145,7 @@ function apply() {
   const scale = ([90, 100, 110, 125, 150].includes(app.prefs.scale) ? app.prefs.scale : 100) / 100;
   root.style.zoom = String(scale);
   root.style.setProperty('--scale', scale);
-  root.style.setProperty('--terminal', termTheme().terminal.background);
+  applyTerminalStyle(root, terminalOptions());
   const nativeMode = app.prefs.followSystem ? 'system' : mode;
   if (nativeMode !== lastMode) {
     lastMode = nativeMode;
@@ -198,6 +218,7 @@ function paintAppearance() {
     ? '当前使用「' + active.name + '」，可分别选择一款浅色和深色主题。'
     : '当前使用「' + active.name + '」，终端可单独设置配色。';
   $('#sample', box).innerHTML = preview(termTheme());
+  $('#match-terminal', box).hidden = app.prefs.terminalTheme === 'match';
 }
 function card(pack) {
   const { ui, terminal: t } = pack;
@@ -232,7 +253,7 @@ export function appearancePage() {
    <div class="line"><h3>主题配色</h3><button class="push" id="import-theme">${icon('Upload', 14)}导入</button>
    <button id="export-theme">${icon('Download', 14)}导出配色</button><button id="reset-appearance">恢复默认</button></div>
    <div class="theme-grid">${list.map(card).join('')}</div>
-   <div class="line terminal-heading"><h3>终端预览</h3><small class="push">更改自动保存</small></div>
+   <div class="line terminal-heading"><h3>终端预览</h3><button class="text" id="match-terminal">恢复跟随界面</button><small class="push">更改自动保存</small></div>
    <div id="sample">${preview(termTheme())}</div>
    <div class="type-grid">
     ${select('终端配色', 'terminalTheme', { match: '跟随界面', ...Object.fromEntries(list.map((t) => [t.id, t.name])) })}
@@ -244,10 +265,15 @@ export function appearancePage() {
    </div>
    <div class="line type-checks"><label class="check"><input name="blink" type="checkbox" ${prefs.blink !== false ? 'checked' : ''}>光标闪烁</label>
     <label class="check"><input name="bold" type="checkbox" ${prefs.bold ? 'checked' : ''}>加粗文字</label></div>
-    <small>${app.platform && app.platform !== 'windows' ? '本地和远程终端沿用 Shell 提示符。' : '未安装的字体回退到 Consolas。提示符只在新建 PowerShell 时生效，SSH 和 WSL 沿用原有提示符。'}</small>
+    <small>字体与配色实时应用到终端和命令输入框。设备单独设置的字号和配色优先。未安装的字体会回退到系统等宽字体。${app.platform && app.platform !== 'windows' ? '' : '提示符仅影响新建的 PowerShell。'}</small>
    </div>`;
   const box = $('#appearance');
   paintAppearance();
+  $('#match-terminal').onclick = () => {
+    const select = $('[name=terminalTheme]', box);
+    select.value = 'match';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  };
   for (const el of $$('[data-scheme]', box))
     el.onclick = () =>
       run(async () => {

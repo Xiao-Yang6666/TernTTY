@@ -35,7 +35,7 @@ pub async fn follow_logs(
         let (dev,secret)=sessions.lock().unwrap().get(session).and_then(|s|s.workspace.target.clone()).context("SSH 会话已断开")?;
         let (_,scope)=authorize(&hub.lock().unwrap().db,&request,Some(&dev))?;
         let op=request.docker.as_ref().context("需要容器日志权限")?;
-        op.check(&dev.access)?;
+        op.check(&dev.ui_access)?;
         let Operation::Logs{id,tail}=op else {anyhow::bail!("仅支持读取日志")};
         let mut cmd=ssh::command(&dev,&secret,false)?;
         cmd.arg(&dev.host).arg(format!("/usr/bin/docker logs --follow --timestamps --tail {tail} {id} 2>&1")).stderr(std::process::Stdio::null());

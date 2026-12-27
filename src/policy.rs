@@ -1,5 +1,5 @@
 use crate::store::{Access, Device, Mode};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 pub const READ: &[&str] = &[
@@ -35,8 +35,17 @@ pub const READ: &[&str] = &[
 ];
 pub const LOGS: &str = "docker logs <container>";
 pub const STATS: &str = "docker stats --no-stream <container>";
+const JOURNAL: &str = "journalctl -u <unit>";
+const SOCKETS: &str = "ss -tln";
+const ADDRESSES: &str = "ip -br addr";
+const HEAD: &str = "head -n <count> <path>";
+const TAIL: &str = "tail -n <count> <path>";
+const GREP: &str = "grep -F -n -m 200 <literal> <path>";
 pub fn templates() -> Vec<&'static str> {
-    READ.iter().copied().chain([LOGS, STATS]).collect()
+    READ.iter()
+        .copied()
+        .chain([LOGS, STATS, JOURNAL, SOCKETS, ADDRESSES, HEAD, TAIL, GREP])
+        .collect()
 }
 pub const MANAGE: &[&str] = &[
     "systemctl restart",
@@ -48,12 +57,67 @@ pub const MANAGE: &[&str] = &[
     "docker stop",
 ];
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Risk {
     Query,
     Change,
     Service,
     Overwrite,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum QueryPlan {
+    System {
+        key: &'static str,
+        program: &'static str,
+        args: Vec<String>,
+    },
+    File(FileQuery),
+}
+
+impl QueryPlan {
+    fn key(&self) -> &'static str {
+        match self {
+            Self::System { key, .. } => key,
+            Self::File(FileQuery::Head { .. }) => HEAD,
+            Self::File(FileQuery::Tail { .. }) => TAIL,
+            Self::File(FileQuery::Grep { .. }) => GREP,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FileQuery {
+    Head { n: usize, path: String },
+    Tail { n: usize, path: String },
+    Grep { literal: String, path: String },
+}
+
+impl FileQuery {
+    pub(crate) fn path(&self) -> &str {
+        match self {
+            Self::Head { path, .. } | Self::Tail { path, .. } | Self::Grep { path, .. } => path,
+        }
+    }
+
+    pub(crate) fn validate(&self) -> Result<()> {
+        match self {
+            Self::Head { n, .. } | Self::Tail { n, .. } => {
+                ensure!((1..=500).contains(n), "文件查询行数需为 1..500");
+            }
+            Self::Grep { literal, .. } => {
+                ensure!(
+                    (1..=128).contains(&literal.len())
+                        && !literal.starts_with('-')
+                        && query_token(literal),
+                    "grep 需要 1..128 字节的单个固定字符串"
+                );
+            }
+        }
+        ensure!(query_token(self.path()), "文件查询需要单个绝对路径");
+        check_path(self.path())
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize, Debug)]
@@ -119,18 +183,26 @@ impl Action {
                 query.check(*mode)?;
                 return Ok(Risk::Query);
             }
-            Self::Exec { command } => return classify(command),
+            Self::Exec { command } => {
+                return match parse_query(command)? {
+                    Some(QueryPlan::File(query)) => {
+                        validate_agent_path(&device.root, query.path(), false)?;
+                        Ok(Risk::Query)
+                    }
+                    Some(QueryPlan::System { .. }) => Ok(Risk::Query),
+                    None => classify_legacy(command),
+                };
+            }
             Self::List { path }
             | Self::Read { path }
             | Self::Mkdir { path }
             | Self::Write { path, .. } => path,
         };
-        check_path(&device.root)?;
-        check_path(path)?;
-        ensure!(
-            path == &device.root || path.starts_with(&(device.root.clone() + "/")),
-            "路径超出设备授权目录"
-        );
+        validate_agent_path(
+            &device.root,
+            path,
+            matches!(self, Self::Write { .. } | Self::Mkdir { .. }),
+        )?;
         match self {
             Self::List { .. } | Self::Read { .. } => Ok(Risk::Query),
             Self::Write {
@@ -140,23 +212,28 @@ impl Action {
                     content.len() <= 65536 && !content.contains('\0'),
                     "仅支持 64 KiB 以内的文本"
                 );
-                ensure!(path != &device.root, "禁止覆盖根目录");
                 Ok(if *overwrite {
                     Risk::Overwrite
                 } else {
                     Risk::Change
                 })
             }
-            Self::Mkdir { .. } => {
-                ensure!(path != &device.root, "请先在人工终端创建授权根目录");
-                Ok(Risk::Change)
-            }
+            Self::Mkdir { .. } => Ok(Risk::Change),
             Self::ContainerFile { .. } | Self::Exec { .. } | Self::DockerQuery { .. } => {
                 unreachable!()
             }
         }
     }
 }
+
+pub(crate) fn validate_agent_path(root: &str, path: &str, mutating: bool) -> Result<()> {
+    check_path(root)?;
+    check_path(path)?;
+    ensure!(is_within_root(root, path), "路径超出设备授权目录");
+    ensure!(!mutating || path != root, "禁止操作授权根目录本身");
+    Ok(())
+}
+
 pub fn check_path(path: &str) -> Result<()> {
     ensure!(
         path.starts_with('/') && path.len() < 1024,
@@ -170,28 +247,8 @@ pub fn check_path(path: &str) -> Result<()> {
         ),
         "仅开放用户或应用数据目录"
     );
-    let parts: Vec<_> = parts.collect();
-    ensure!(
-        !parts.is_empty()
-            && parts.iter().all(|part| {
-                !part.is_empty()
-                    && !part.starts_with('.')
-                    && !part.chars().any(char::is_control)
-                    && !part.contains('\\')
-                    && !matches!(
-                        *part,
-                        "authorized_keys"
-                            | "id_rsa"
-                            | "id_ed25519"
-                            | "passwd"
-                            | "shadow"
-                            | "sudoers"
-                    )
-                    && !part.ends_with(".pem")
-                    && !part.ends_with(".key")
-            }),
-        "授权目录需指定子目录，禁止隐藏路径、凭据及路径穿越"
-    );
+    ensure!(parts.clone().next().is_some(), "授权目录需指定子目录");
+    check_components_safe(parts)?;
     ensure!(
         !path.starts_with("/var/")
             || path.starts_with("/var/log/")
@@ -199,6 +256,64 @@ pub fn check_path(path: &str) -> Result<()> {
         "受保护的系统路径"
     );
     Ok(())
+}
+
+pub(crate) fn check_components_safe<'a>(parts: impl IntoIterator<Item = &'a str>) -> Result<()> {
+    ensure!(
+        parts.into_iter().all(|part| {
+            let name = part.to_ascii_lowercase();
+            !name.is_empty()
+                && !name.starts_with('.')
+                && !name.contains(['/', '\\'])
+                && !name.chars().any(char::is_control)
+                && !matches!(
+                    name.as_str(),
+                    "authorized_keys" | "id_rsa" | "id_ed25519" | "passwd" | "shadow" | "sudoers"
+                )
+                && !name.ends_with(".pem")
+                && !name.ends_with(".key")
+        }),
+        "禁止隐藏路径、凭据及路径穿越"
+    );
+    Ok(())
+}
+
+// Lexically normalize an absolute POSIX path. Fails closed on relative paths,
+// backslashes, control characters or ".." escaping above "/".
+fn normalize_posix(path: &str) -> Option<String> {
+    if !path.starts_with('/') || path.contains(['\\', '\0']) || path.chars().any(char::is_control) {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/').skip(1) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    Some(if parts.is_empty() {
+        "/".to_owned()
+    } else {
+        format!("/{}", parts.join("/"))
+    })
+}
+
+// Component-aware containment check. Unlike raw string prefixes, "/srv/app2" is
+// never treated as a child of "/srv/app".
+pub(crate) fn is_within_root(root: &str, resolved: &str) -> bool {
+    let (Some(root), Some(resolved)) = (normalize_posix(root), normalize_posix(resolved)) else {
+        return false;
+    };
+    if root == "/" {
+        return resolved.starts_with('/');
+    }
+    resolved == root
+        || resolved
+            .strip_prefix(&root)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 // Parse the whole command and rebuild it. No arbitrary CLI flags, shell syntax or follow mode.
@@ -260,7 +375,119 @@ pub fn docker_query(line: &str) -> Option<(&'static str, String)> {
     Some((LOGS, format!("{query} {}", container?)))
 }
 
+fn query_token(token: &str) -> bool {
+    !token.is_empty()
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !b"'\"\\\x60;|&<>()$*?[]{}~#".contains(&b))
+}
+
+fn positive_number(value: &str, max: usize) -> Option<usize> {
+    if value.bytes().all(|b| b.is_ascii_digit()) {
+        value.parse().ok().filter(|n| (1..=max).contains(n))
+    } else {
+        None
+    }
+}
+
+fn journal_query(unit: &str, mut options: &[&str]) -> Result<QueryPlan> {
+    ensure!(
+        unit.len() <= 128
+            && unit
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            && unit
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.@-".contains(&b)),
+        "journalctl 单元名称无效"
+    );
+    let mut args = vec!["--no-pager".into(), "-u".into(), unit.into()];
+    if let ["--since", period, rest @ ..] = options {
+        let (num, suffix) = period.split_at(period.len() - 1);
+        let seconds = match suffix {
+            "s" => 1,
+            "m" => 60,
+            "h" => 3600,
+            "d" => 86400,
+            _ => bail!("journalctl 时间范围需使用 s/m/h/d，最长 7 天"),
+        };
+        let n = positive_number(num, 7 * 86400 / seconds)
+            .context("journalctl 时间范围需大于 0 且不超过 7 天")?;
+        args.push(format!("--since=-{n}{suffix}"));
+        options = rest;
+    }
+    let n = match options {
+        [] => 200,
+        ["-n", n] => positive_number(n, 1000).context("journalctl 行数需为 1..1000")?,
+        _ => bail!("journalctl 查询参数无效"),
+    };
+    args.extend(["-n".into(), n.to_string()]);
+    Ok(QueryPlan::System {
+        key: JOURNAL,
+        program: "journalctl",
+        args,
+    })
+}
+
+pub fn parse_query(line: &str) -> Result<Option<QueryPlan>> {
+    let name = line
+        .trim_start()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .next();
+    if !matches!(
+        name,
+        Some("journalctl" | "ss" | "ip" | "head" | "tail" | "grep")
+    ) {
+        return Ok(None);
+    }
+    ensure!(line.len() <= 512, "查询命令超过 512 字节");
+    let words: Vec<_> = line.split(' ').collect();
+    ensure!(
+        words.iter().all(|word| query_token(word)),
+        "查询模板仅支持 ASCII 单空格分词，禁止 shell 特殊字符"
+    );
+    let query = match words.as_slice() {
+        ["journalctl", "-u", unit, options @ ..] => journal_query(unit, options)?,
+        ["ss", "-tln"] => QueryPlan::System {
+            key: SOCKETS,
+            program: "ss",
+            args: vec!["-tln".into()],
+        },
+        ["ip", "-br", "addr"] => QueryPlan::System {
+            key: ADDRESSES,
+            program: "ip",
+            args: vec!["-br".into(), "addr".into()],
+        },
+        [kind @ ("head" | "tail"), "-n", n, path] => {
+            let n = positive_number(n, 500).context("文件查询行数需为 1..500")?;
+            let path = (*path).into();
+            QueryPlan::File(if *kind == "head" {
+                FileQuery::Head { n, path }
+            } else {
+                FileQuery::Tail { n, path }
+            })
+        }
+        ["grep", "-F", "-n", "-m", "200", literal, path] => QueryPlan::File(FileQuery::Grep {
+            literal: (*literal).into(),
+            path: (*path).into(),
+        }),
+        _ => bail!("查询参数超出内置模板"),
+    };
+    if let QueryPlan::File(file) = &query {
+        file.validate()?;
+    }
+    Ok(Some(query))
+}
+
 pub fn classify(command: &str) -> Result<Risk> {
+    match parse_query(command)? {
+        Some(_) => Ok(Risk::Query),
+        None => classify_legacy(command),
+    }
+}
+
+fn classify_legacy(command: &str) -> Result<Risk> {
     if READ.contains(&command) || docker_query(command).is_some() {
         return Ok(Risk::Query);
     }
@@ -315,6 +542,10 @@ pub fn decide(dev: &Device, action: &Action) -> Decision {
         let allowed = match action {
             Action::Exec { command } => {
                 dev.allow.contains(command)
+                    || parse_query(command)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|plan| dev.allow.iter().any(|v| v == plan.key()))
                     || docker_query(command)
                         .is_some_and(|(key, _)| dev.allow.iter().any(|v| v == key))
             }
@@ -342,6 +573,213 @@ mod tests {
             mode: Mode::Full,
             root: "/srv/app".into(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn system_queries_normalize_bounded_arguments() {
+        for (line, key, program, args) in [
+            (
+                "journalctl -u nginx.service",
+                JOURNAL,
+                "journalctl",
+                vec!["--no-pager", "-u", "nginx.service", "-n", "200"],
+            ),
+            (
+                "journalctl -u web@x-1.service --since 5m -n 1000",
+                JOURNAL,
+                "journalctl",
+                vec![
+                    "--no-pager",
+                    "-u",
+                    "web@x-1.service",
+                    "--since=-5m",
+                    "-n",
+                    "1000",
+                ],
+            ),
+            (
+                "journalctl -u web --since 7d -n 1",
+                JOURNAL,
+                "journalctl",
+                vec!["--no-pager", "-u", "web", "--since=-7d", "-n", "1"],
+            ),
+            ("ss -tln", SOCKETS, "ss", vec!["-tln"]),
+            ("ip -br addr", ADDRESSES, "ip", vec!["-br", "addr"]),
+        ] {
+            assert_eq!(
+                parse_query(line).unwrap(),
+                Some(QueryPlan::System {
+                    key,
+                    program,
+                    args: args.into_iter().map(str::to_owned).collect()
+                })
+            );
+            assert!(templates().contains(&key));
+        }
+        for legacy in ["pwd", "docker logs web", "systemctl restart web"] {
+            assert_eq!(parse_query(legacy).unwrap(), None);
+        }
+        for valid_period in ["604800s", "10080m", "168h", "7d"] {
+            assert!(parse_query(&format!("journalctl -u web --since {valid_period}")).is_ok());
+        }
+        let unit = "a".repeat(128);
+        assert!(parse_query(&format!("journalctl -u {unit}")).is_ok());
+    }
+
+    #[test]
+    fn file_queries_parse_exact_templates() {
+        let path = "/srv/app/log";
+        for (line, key, file) in [
+            (
+                "head -n 1 /srv/app/log",
+                HEAD,
+                FileQuery::Head {
+                    n: 1,
+                    path: path.into(),
+                },
+            ),
+            (
+                "tail -n 500 /srv/app/log",
+                TAIL,
+                FileQuery::Tail {
+                    n: 500,
+                    path: path.into(),
+                },
+            ),
+            (
+                "grep -F -n -m 200 ERROR: /srv/app/log",
+                GREP,
+                FileQuery::Grep {
+                    literal: "ERROR:".into(),
+                    path: path.into(),
+                },
+            ),
+        ] {
+            assert_eq!(parse_query(line).unwrap(), Some(QueryPlan::File(file)));
+            assert!(templates().contains(&key));
+        }
+        let literal = "a".repeat(128);
+        assert!(parse_query(&format!("grep -F -n -m 200 {literal} {path}")).is_ok());
+        let path = format!("/srv/{}", "a".repeat(512 - "head -n 1 /srv/".len()));
+        assert!(parse_query(&format!("head -n 1 {path}")).is_ok());
+        assert!(parse_query(&format!("head -n 1 {path}a")).is_err());
+    }
+
+    #[test]
+    fn malformed_query_templates_fail_closed() {
+        for bad in [
+            "journalctl",
+            "journalctl -u -bad",
+            "journalctl -u x --since 0s",
+            "journalctl -u x --since -3m",
+            "journalctl -u x --since 1w",
+            "journalctl -u x --since 604801s",
+            "journalctl -u x --since 8d",
+            "journalctl -u x --since 123456789012345678901234s",
+            "journalctl -u x --since 5m --since 1h",
+            "journalctl -u x -n 0",
+            "journalctl -u x -n -5",
+            "journalctl -u x -n 1001",
+            "journalctl -u x -n 1 -n 2",
+            "journalctl -u x --output json",
+            "journalctl -u x -f",
+            "ss -tlnp",
+            "ip -br addr show",
+            "head -n 0 /srv/app/log",
+            "head -n +1 /srv/app/log",
+            "head -n 123456789012345678901234 /srv/app/log",
+            "tail -n -1 /srv/app/log",
+            "tail -n 501 /srv/app/log",
+            "tail -n 2 -f /srv/app/log",
+            "head -n 1 /srv/app/a /srv/app/b",
+            "head -n 1 /srv/app/../x",
+            "head -n 1 srv/app/a",
+            "grep -F -n -m 200  /srv/app/a",
+            "grep -F -n -m 200 -pattern /srv/app/a",
+            "grep -F -n -m 201 ERROR /srv/app/a",
+            "grep -E -n -m 200 ERROR /srv/app/a",
+            "grep -F -n -m 200 café /srv/app/a",
+            "grep -F -n -m 200 ERR\0OR /srv/app/a",
+            "grep -F -n -m 200 'ERROR' /srv/app/a",
+            "grep -F -n -m 200 \"ERROR\" /srv/app/a",
+            "grep -F -n -m 200 ERROR /srv/app/a|id",
+            "grep -F -n -m 200 ERROR /srv/app/a && id",
+            "grep -F -n -m 200 ERROR /srv/app/a>log",
+            "grep -F -n -m 200 \x60id\x60 /srv/app/a",
+            "grep -F -n -m 200 $(id) /srv/app/a",
+            "grep -F -n -m 200 ${test} /srv/app/a",
+            "head -n\t1 /srv/app/a",
+            "head -n 1 /srv/app/a\n",
+            "head -n 1 /srv/app/*",
+            "head -n 1 /srv/app/a\\b",
+            " head -n 1 /srv/app/a",
+            "head  -n 1 /srv/app/a",
+        ] {
+            assert!(parse_query(bad).is_err(), "{bad:?}");
+            assert!(classify(bad).is_err(), "{bad:?}");
+        }
+        let long = "a".repeat(129);
+        assert!(parse_query(&format!("grep -F -n -m 200 {long} /srv/app/log")).is_err());
+        assert!(parse_query(&format!("journalctl -u {long}")).is_err());
+    }
+
+    #[test]
+    fn query_rules_preserve_approval_and_allow_lists() {
+        let mut dev = device();
+        dev.access = Access::Read;
+        dev.mode = Mode::Auto;
+        let decide_exec = |dev: &Device, command: &str| {
+            decide(
+                dev,
+                &Action::Exec {
+                    command: command.into(),
+                },
+            )
+        };
+        let head = "head -n 3 /srv/app/log";
+        let journal = "journalctl -u test --since 2s";
+        assert!(matches!(decide_exec(&dev, head), Decision::Allow(_)));
+        dev.allow = vec!["pwd".into()];
+        assert!(matches!(decide_exec(&dev, head), Decision::Ask(_)));
+        assert!(matches!(decide_exec(&dev, journal), Decision::Ask(_)));
+        dev.allow.extend([HEAD.into(), journal.into()]);
+        assert!(matches!(decide_exec(&dev, head), Decision::Allow(_)));
+        assert!(matches!(decide_exec(&dev, journal), Decision::Allow(_)));
+        dev.allow = vec![JOURNAL.into(), head.into()];
+        assert!(matches!(decide_exec(&dev, head), Decision::Allow(_)));
+        assert!(matches!(decide_exec(&dev, journal), Decision::Allow(_)));
+        dev.mode = Mode::Ask;
+        assert!(matches!(decide_exec(&dev, head), Decision::Ask(_)));
+        dev.mode = Mode::Full;
+        assert!(matches!(decide_exec(&dev, "ss -tln"), Decision::Allow(_)));
+        for path in [
+            "/srv/app2/log",
+            "/srv/app/SHADOW",
+            "/srv/app/id_ed25519",
+            "/etc/log",
+        ] {
+            assert!(matches!(
+                decide_exec(&dev, &format!("tail -n 1 {path}")),
+                Decision::Deny(_)
+            ));
+        }
+        dev.root.clear();
+        assert!(matches!(decide_exec(&dev, head), Decision::Deny(_)));
+        assert!(matches!(decide_exec(&dev, journal), Decision::Allow(_)));
+        dev.access = Access::Off;
+        assert!(matches!(decide_exec(&dev, journal), Decision::Deny(_)));
+    }
+
+    #[test]
+    fn risk_wire_values_are_stable() {
+        for (risk, value) in [
+            (Risk::Query, "query"),
+            (Risk::Change, "change"),
+            (Risk::Service, "service"),
+            (Risk::Overwrite, "overwrite"),
+        ] {
+            assert_eq!(serde_json::to_value(risk).unwrap(), value);
         }
     }
     #[test]
@@ -458,13 +896,50 @@ mod tests {
         assert!(matches!(check(&dev, "docker logs api"), Decision::Deny(_)));
     }
     #[test]
+    fn canonical_root_containment() {
+        assert!(is_within_root("/srv/app", "/srv/app"));
+        assert!(is_within_root("/srv/app/", "/srv/app"));
+        assert!(is_within_root("/srv/app", "/srv/app/"));
+        assert!(is_within_root("/srv/app", "/srv/app/a/b.txt"));
+        assert!(is_within_root("/srv/app", "/srv/app/./sub//x"));
+        assert!(is_within_root("/srv/app", "/srv/app/sub/../x"));
+        for resolved in [
+            "/srv/app2",
+            "/srv/app2/x",
+            "/srv/application",
+            "/srv",
+            "/",
+            "/srv/app/../x",
+            "/srv/app/..",
+            "/srv/app/sub/../../app2",
+            "../srv/app/x",
+            "srv/app/x",
+            r"\srv\app\x",
+            "/srv/app\0/x",
+            "/srv/app/\nx",
+        ] {
+            assert!(!is_within_root("/srv/app", resolved), "{resolved}");
+        }
+        assert!(!is_within_root("/srv/app", "/../srv/app/x"));
+        assert!(is_within_root("/", "/srv/app"));
+        assert!(is_within_root("/", "/"));
+        assert!(!is_within_root("/", "/../.."));
+    }
+
+    #[test]
     fn file_boundaries() {
         for path in [
             "/srv/app2/x",
+            "/srv/app2",
+            "/srv/application/x",
+            "/srv/app/..",
             "/srv/app/../x",
+            "/srv/app/sub/../../x",
+            "/srv/app/./x",
             "/srv/app/.ssh/config",
             "/srv/app/a.key",
             "/srv/app//x",
+            "/srv/app/",
             "/etc/shadow",
         ] {
             assert!(matches!(
@@ -472,6 +947,38 @@ mod tests {
                 Decision::Deny(_)
             ));
         }
+        // Root itself may be listed, but never overwritten or recreated via mkdir.
+        assert!(matches!(
+            decide(
+                &device(),
+                &Action::List {
+                    path: "/srv/app".into()
+                }
+            ),
+            Decision::Allow(_)
+        ));
+        for overwrite in [false, true] {
+            assert!(matches!(
+                decide(
+                    &device(),
+                    &Action::Write {
+                        path: "/srv/app".into(),
+                        content: "ok".into(),
+                        overwrite,
+                    }
+                ),
+                Decision::Deny(_)
+            ));
+        }
+        assert!(matches!(
+            decide(
+                &device(),
+                &Action::Mkdir {
+                    path: "/srv/app".into()
+                }
+            ),
+            Decision::Deny(_)
+        ));
         for overwrite in [false, true] {
             let write = Action::Write {
                 path: "/srv/app/x".into(),

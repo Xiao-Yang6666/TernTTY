@@ -34,6 +34,7 @@ try {
       port: 22,
       auth: 'key',
       access: 'read',
+      ui_access: 'write',
       mode: 'ask',
       group: '',
       environment: 'prod',
@@ -49,6 +50,7 @@ try {
         host: name.split(' ')[0].toLowerCase() + '.example.org',
         favorite: i === 0,
         access: i === 0 ? 'all' : 'off',
+        ui_access: i === 0 ? 'all' : 'write',
       })),
     ];
     const recent = devices.map((d, i) => ({
@@ -240,6 +242,7 @@ try {
             id,
             name: d.name,
             access: d.access,
+            uiAccess: d.ui_access || 'write',
           };
         }
         if (cmd === 'run_plugin') {
@@ -533,6 +536,43 @@ try {
   const click = (sel) => page.locator(sel).first().click();
   await page.locator('#readings').getByText('12%').waitFor();
   assert.equal(await page.evaluate(() => window.filesCalled), 0);
+  if (process.env.TERN_PREVIEW) {
+    // Native frames have a transparent root. The toolbar must paint its own UI color.
+    await page.evaluate(() => (document.documentElement.dataset.frame = 'windows'));
+    const toolbarColor = async () => {
+      const [toolbar, dock] = await page.evaluate(() =>
+        ['#instruments', '#dock'].map(
+          (id) => getComputedStyle(document.querySelector(id)).backgroundColor,
+        ),
+      );
+      assert.equal(toolbar, dock);
+      return toolbar;
+    };
+    const dark = await toolbarColor();
+    await click('[data-act=settings]');
+    await click('[data-act=sec-appearance]');
+    await page.selectOption('[name=terminalTheme]', 'tern.lagoon');
+    await click('[data-scheme=system]');
+    await click('[data-act=tab]');
+    await page.waitForSelector('html[data-mode=light] #instruments');
+    assert.notEqual(await toolbarColor(), dark);
+    assert.equal(
+      await page.locator('.pane').evaluate((el) => getComputedStyle(el).backgroundColor),
+      'rgb(16, 19, 25)',
+    );
+    await snap('light-toolbar');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForSelector('html[data-mode=dark]');
+    assert.equal(await toolbarColor(), dark);
+    await page.evaluate(() => delete document.documentElement.dataset.frame);
+    await click('[data-act=settings]');
+    await click('[data-act=sec-appearance]');
+    await click('[data-scheme=dark]');
+    await click('#match-terminal');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await click('[data-act=home]');
+    await click('[data-act=tab]');
+  }
   await page.locator('[data-act=tab]').first().click({ button: 'right' });
   await click('[data-pin-tab]');
   await page.locator('[data-act=tab]').first().click({ button: 'right' });
@@ -552,7 +592,69 @@ try {
     .waitFor();
   await mirror.keyboard.type('z');
   await page.waitForFunction(() => window.inputs.includes('z'));
-  await mirror.close();
+  if (process.env.TERN_PREVIEW) {
+    await page.bringToFront();
+    await click('[data-act=settings]');
+    await click('[data-act=sec-appearance]');
+    await click('[data-scheme=light]');
+    await page.selectOption('[name=typeface]', 'Cascadia Mono');
+    await page.fill('[name=font]', '20');
+    await page.press('[name=font]', 'Tab');
+    await page.selectOption('[name=lineHeight]', '1.5');
+    await page.check('[name=bold]');
+    await click('[data-act=tab]');
+    await mirror.waitForFunction(
+      () => getComputedStyle(document.body).backgroundColor === 'rgb(248, 250, 254)',
+    );
+    const checkFont = async (view, selector) => {
+      const style = await view
+        .locator(selector)
+        .first()
+        .evaluate((el) => {
+          const s = getComputedStyle(el);
+          return [s.fontFamily, s.fontSize, s.color];
+        });
+      assert.match(style[0], /Cascadia Mono/);
+      assert.deepEqual(style.slice(1), ['20px', 'rgb(31, 45, 69)']);
+    };
+    for (const view of [page, mirror]) {
+      await checkFont(view, '.xterm-rows');
+      await view.locator('.xterm-rows').filter({ hasText: 'README.md' }).waitFor();
+    }
+    await snap('light-terminal');
+    await mirror.close();
+    await page.bringToFront();
+    await page.locator('.xterm-rows').filter({ hasText: 'README.md' }).waitFor();
+    await click('[data-act=complete]');
+    await checkFont(page, '.suggestions code');
+    for (let n = 0; n < 6; n++) await page.keyboard.press('ArrowDown');
+    await snap('light-completion');
+    assert(
+      await page.locator('.matches').evaluate((el) => {
+        const item = el.querySelector('[aria-selected=true]');
+        // Fractional device scaling can round scrollTop to a subpixel.
+        return (
+          el.scrollTop > 0 &&
+          item.offsetTop + item.offsetHeight <= el.scrollTop + el.clientHeight + 1
+        );
+      }),
+    );
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+Shift+p');
+    await checkFont(page, '#command-query');
+    await page.keyboard.press('Escape');
+    await click('[data-act=settings]');
+    await click('[data-act=sec-appearance]');
+    await click('[data-scheme=dark]');
+    await page.selectOption('[name=typeface]', 'Consolas');
+    await page.fill('[name=font]', '16');
+    await page.press('[name=font]', 'Tab');
+    await page.selectOption('[name=lineHeight]', '1.17');
+    await page.uncheck('[name=bold]');
+    await click('[data-act=home]');
+    await click('[data-act=tab]');
+  }
+  if (!mirror.isClosed()) await mirror.close();
   await page.bringToFront();
   await click('#readings');
   await page.locator('.metric-card').waitFor();
@@ -835,7 +937,7 @@ try {
   await click('#dock [data-act=files]');
   assert.equal(await page.evaluate(() => window.filesCalled), 2);
   assert.equal(await page.isVisible('#list-progress'), false);
-  await page.getByText('README.md', { exact: true }).first().click();
+  await page.locator('#remote-pane').getByText('README.md', { exact: true }).click();
   await page.locator('#doc-render h1').waitFor();
   assert.equal(await page.locator('#doc-render img,#doc-render script').count(), 0);
   await snap('markdown');

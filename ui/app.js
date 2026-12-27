@@ -1,6 +1,6 @@
 import { t, locale, language } from './locale.js';
 import { invoke } from '@tauri-apps/api/core';
-import { backupPage, leaveBackup } from './backup.js';
+import { backupPage, leaveBackup, refreshCredentialWizard } from './backup.js';
 import { startUpdates, renderUpdates } from './updates.js';
 import themes from './themes.json';
 import { save as saveAppearance } from './appearance.js';
@@ -30,6 +30,7 @@ import {
   toast,
   closePanel,
   address,
+  copyText,
 } from './common.js';
 import {
   active,
@@ -46,14 +47,19 @@ import {
   selectTab,
   sessionAction,
   showSearch,
+  reconcileReconnects,
 } from './sessions.js';
 import {
   setupSearch,
+  hideMcpToken,
   securityContent,
   securityPage,
   securityAction,
   queuePanel,
   poll,
+  approvalTtl,
+  enableApprovalNotifications,
+  openApprovals,
 } from './security.js';
 import { palette, toggleFocus, restoreTabs } from './commands.js';
 import { tree, bindTree, addDevice, deviceAction, environmentBadge } from './devices.js';
@@ -346,6 +352,8 @@ function quickConnect(value) {
 }
 
 function preferences() {
+  const ttl = approvalTtl();
+  const ttlChoices = [...new Set([30, 60, 90, 120, 180, 240, 300, ttl])].sort((a, b) => a - b);
   const check = (key, title, help, defaultOn = true) =>
     `<label class="pref"><span>${t(title)}<small>${help}</small></span><input type="checkbox" name="${key}" ${(app.prefs[key] ?? defaultOn) ? 'checked' : ''}></label>`;
   $('#security-content').innerHTML = `<div class="prefs">
@@ -361,16 +369,20 @@ function preferences() {
     <div class="pref"><span>${t('新手引导')}<small>选择外观、创建连接或恢复备份。</small></span><button class="btn" id="guide">${t('重新查看')}</button></div>
     <h3>${t('终端')}</h3>
     ${check('completion', '命令补全', '输入时显示建议，Alt + / 可随时唤起')}
-    ${check('autoReconnect', '网络断开后重连', '已登录的 SSH 会话意外断开后最多尝试三次，认证失败时停止', false)}
+    ${check('autoReconnect', '网络断开后重连', '已登录的 SSH 会话意外断开后最多尝试三次，认证失败时停止')}
     ${check('restore', '恢复会话', '启动时重新打开上次的标签和分屏', false)}
     <h3>${t('SSH 工作区')}</h3>
     ${check('dockRight', '文件和隧道放在右侧', '默认在终端下方，也可通过面板位置按钮随时切换', false)}
     ${check('autoFiles', '自动打开文件', '默认关闭，点击「文件」时加载 SFTP 目录', false)}
     ${check('metrics', '设备性能', '在当前 SSH 会话中每 5 秒读取 Linux 处理器、内存和磁盘用量')}
     <div class="pref"><span>最近连接<small>保留最近 12 个连接，清空记录不会删除设备。</small></span>${btn('clear-recent', 'Trash2', '清空最近连接', '清空')}</div>
+    <h3>MCP 审批</h3>
+    <label class="pref"><span>审批等待时间<small id="approval-ttl-help">后续请求将在 ${ttl} 秒后超时。</small></span><select name="approvalTtl" aria-describedby="approval-ttl-help">${ttlChoices.map((n) => `<option value="${n}" ${n === ttl ? 'selected' : ''}>${n} 秒</option>`).join('')}</select></label>
+    <div class="pref"><span>审批通知<small>有新的 MCP 请求时显示系统通知。</small></span><button type="button" class="btn" id="approval-notifications">启用审批通知</button></div>
     <small>设置自动保存 · 关闭窗口后保留会话，退出托盘程序将断开连接。</small>
   </div>`;
   renderUpdates();
+  $('#approval-notifications').onclick = () => run(enableApprovalNotifications);
   $('#diagnostics').onclick = () => {
     const info = JSON.stringify(
       {
@@ -388,7 +400,7 @@ function preferences() {
       2,
     );
     dialog('诊断信息预览', '<pre>' + esc(info) + '</pre>', '复制', () =>
-      navigator.clipboard.writeText(info),
+      copyText(info, '已复制诊断信息'),
     );
   };
   $('#shortcuts').onclick = () => {
@@ -452,6 +464,25 @@ function preferences() {
         render();
         return;
       }
+      if (key === 'approvalTtl') {
+        const previous = approvalTtl();
+        const value = Number(el.value);
+        const help = $('#approval-ttl-help');
+        el.disabled = true;
+        try {
+          if (!Number.isInteger(value) || value < 30 || value > 300)
+            throw Error('审批等待时间应在 30 到 300 秒之间');
+          await call('prefs', { ...app.prefs, approvalTtl: value });
+          app.prefs.approvalTtl = value;
+          help.textContent = '后续请求将在 ' + value + ' 秒后超时。';
+        } catch (error) {
+          el.value = previous;
+          throw error;
+        } finally {
+          el.disabled = false;
+        }
+        return;
+      }
       const value =
         el.type === 'checkbox' ? el.checked : Math.max(10, Math.min(28, Number(el.value)));
       if (key === 'autostart' || key === 'mcpStart') {
@@ -471,15 +502,17 @@ function preferences() {
         return;
       }
       if (key === 'font') el.value = value;
-      const prev = app.prefs[key];
-      app.prefs[key] = value;
+      const previous = app.prefs[key];
+      if (key !== 'autoReconnect') app.prefs[key] = value;
       try {
-        await call('prefs', app.prefs);
+        await call('prefs', { ...app.prefs, [key]: value });
+        app.prefs[key] = value;
       } catch (error) {
-        app.prefs[key] = prev;
+        app.prefs[key] = previous;
         preferences();
         throw error;
       }
+      if (key === 'autoReconnect') reconcileReconnects();
       refreshTerminal();
     });
 }
@@ -535,6 +568,7 @@ function rename(tab) {
   input.select();
 }
 export function render() {
+  hideMcpToken();
   closeExtensions(false);
   renderBar();
   renderStatus();
@@ -568,7 +602,9 @@ export function render() {
 }
 export async function reload() {
   const snapshot = await call('snapshot');
-  Object.assign(app, snapshot);
+  // Only the queue poll owns approval state and notification deduplication.
+  const { queue: _queue, ...state } = snapshot;
+  Object.assign(app, state);
   app.prefs ||= {};
   const legacy = {};
   if (!app.prefs.language) legacy.language = locale();
@@ -604,6 +640,8 @@ export async function reload() {
         .reverse(),
     ),
   ].map((id) => ({ id }));
+  reconcileReconnects();
+  refreshCredentialWizard();
   render();
 }
 export function home(focus = false) {
@@ -632,7 +670,7 @@ async function act(target) {
   if (action.startsWith('fs-')) return fileAction(action, target);
   if (
     action.startsWith('sec-') ||
-    ['toggle', 'rotate', 'copy-stdio', 'copy-http', 'approve', 'reject'].includes(action)
+    ['toggle', 'rotate', 'reveal-token', 'copy-token', 'copy-stdio', 'copy-http', 'approve', 'reject'].includes(action)
   )
     return securityAction(action, id);
   switch (action) {
@@ -743,7 +781,9 @@ async function act(target) {
       toggleExtensions();
       break;
     case 'approvals':
-      app.drawer === 'queue' ? closePanel() : queuePanel();
+      if (app.drawer === 'queue') closePanel();
+      else if (modal.matches('.home-queue[open]')) modal.close();
+      else await openApprovals();
       break;
     case 'dock-close':
     case 'close-panel':
@@ -802,8 +842,17 @@ document.addEventListener(
       rename(app.current);
       return;
     }
-    if (!e.ctrlKey && !(app.platform === 'macos' && e.metaKey && (e.shiftKey || key === 'k')))
+    if (!e.ctrlKey && !(app.platform === 'macos' && e.metaKey && (e.shiftKey || key === 'k' || key === ',')))
       return;
+    if (key === ',' && !e.shiftKey) {
+      e.preventDefault();
+      app.security = 'general';
+      app.page = 'security';
+      closePanel();
+      render();
+      $('#home').scrollTop = 0;
+      return;
+    }
     if (key === 'k' && !e.shiftKey && app.page !== 'term') {
       e.preventDefault();
       home(true);
@@ -866,6 +915,9 @@ run(async () => {
   );
   await listen('plugin-alerts', ({ payload }) => windowAlerts(payload));
   await listen('queue-updated', () => run(poll));
+  await listen('open-approvals', ({ payload }) =>
+    run(() => openApprovals(payload && typeof payload === 'object' ? payload.id : payload)),
+  );
   if (app.firstRun) welcome();
   if (!app.firstRun && !app.background && app.prefs.restore && Array.isArray(app.layout)) {
     await restoreTabs(app.layout);

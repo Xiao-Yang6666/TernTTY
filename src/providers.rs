@@ -22,14 +22,18 @@ async fn bounded(mut input: impl AsyncRead + Unpin, limit: usize) -> Result<Stri
     ensure!(buf.len() <= limit, "采样超过上限，未能获得完整报告");
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
-pub(crate) async fn run(cmd: std::process::Command, seconds: u64) -> Result<(String, String, i32)> {
+pub(crate) async fn run(
+    cmd: impl Into<ssh::PreparedCommand>,
+    seconds: u64,
+) -> Result<(String, String, i32)> {
     run_input(cmd, seconds, None).await
 }
 pub(crate) async fn run_input(
-    mut cmd: std::process::Command,
+    cmd: impl Into<ssh::PreparedCommand>,
     seconds: u64,
     input: Option<Vec<u8>>,
 ) -> Result<(String, String, i32)> {
+    let mut cmd = cmd.into();
     if input.is_some() {
         cmd.stdin(std::process::Stdio::piped());
     }

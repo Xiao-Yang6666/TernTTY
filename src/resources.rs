@@ -4,7 +4,7 @@ use crate::{
     Device, Hub, IpcResult, Sessions, err,
     policy::Action,
     ssh,
-    store::{Access, uid},
+    store::{UiAccess, uid},
     terminal,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -66,18 +66,15 @@ impl Target {
         match right {
             Right::Terminal => ensure!(
                 capabilities.terminal
-                    && dev.access == Access::All
+                    && dev.ui_access == UiAccess::All
                     && load(db, &self.plugin)?.is_some_and(|i| i.terminal_scopes.contains(&key)),
-                "请先授予设备全部权限并单独授权容器终端"
+                "请先将设备页面手动权限设为「全部」并在插件管理中授权容器终端"
             ),
             Right::Write => ensure!(
-                capabilities.files && matches!(dev.access, Access::Write | Access::All),
-                "设备未开放容器写入"
+                capabilities.files && matches!(dev.ui_access, UiAccess::Write | UiAccess::All),
+                "设备页面手动权限为只读，未开放容器文件写入"
             ),
-            Right::Read => ensure!(
-                capabilities.files && dev.access != Access::Off,
-                "设备未开放容器文件"
-            ),
+            Right::Read => ensure!(capabilities.files, "插件未声明容器文件能力"),
         }
         Ok((dev, secret))
     }
@@ -94,7 +91,7 @@ impl Target {
         let guard = hub.lock().unwrap();
         let db = &guard.db;
         let (now, _) = db.device(&dev.id)?;
-        Ok(now.access == Access::All
+        Ok(now.ui_access == UiAccess::All
             && binding(dev) == binding(&now)
             && load(db, &self.plugin)?.is_some_and(|i| {
                 i.enabled

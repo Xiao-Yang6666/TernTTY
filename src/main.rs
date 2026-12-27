@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod appearance;
+mod approval_notify;
 mod backup;
 mod docker;
 mod docker_logs;
@@ -25,6 +26,7 @@ mod workspace;
 
 use anyhow::{Context, Result, bail, ensure};
 use mcp::{Backend, Hub};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -56,7 +58,9 @@ fn err(error: anyhow::Error) -> String {
 #[tauri::command]
 fn control(app: tauri::AppHandle, hub: State<Hub>, op: String, data: Value) -> IpcResult<Value> {
     let changed = match op.as_str() {
-        "save" => data["device"]["id"].as_str(),
+        "save" | "save_credential" => data["device"]["id"]
+            .as_str()
+            .or_else(|| data["id"].as_str()),
         "delete" => data["id"].as_str(),
         _ => None,
     }
@@ -67,7 +71,17 @@ fn control(app: tauri::AppHandle, hub: State<Hub>, op: String, data: Value) -> I
     }
     Ok(result)
 }
-fn manage(hub: &Hub, op: &str, data: Value) -> Result<Value> {
+fn manage(hub: &Hub, op: &str, mut data: Value) -> Result<Value> {
+    // Keep the legacy Store entry points available to older embedders while
+    // the UI path uses the pre-scanned variants below.
+    let _ = Store::aliases as fn(&Store) -> Result<Vec<String>>;
+    let _ = Store::import as fn(&Store, Vec<String>, &str) -> Result<Vec<Device>>;
+    // SSH config scanning is intentionally completed before taking the database lock.
+    let scanned_aliases = if matches!(op, "aliases" | "import") {
+        Some(Store::scan_aliases()?)
+    } else {
+        None
+    };
     let mut app = hub.lock().unwrap();
     let id = data["id"].as_str().unwrap_or_default();
     match op {
@@ -76,8 +90,9 @@ fn manage(hub: &Hub, op: &str, data: Value) -> Result<Value> {
             Ok(Value::Null)
         }
         "mcp_start" => {
-            app.db
-                .put("mcp_start", if data["enabled"] == true { "1" } else { "0" })?;
+            let enabled = data["enabled"] == true;
+            app.db.put("mcp_start", if enabled { "1" } else { "0" })?;
+            app.set_enabled(enabled, false)?;
             Ok(Value::Null)
         }
         "snapshot" => {
@@ -125,6 +140,15 @@ fn manage(hub: &Hub, op: &str, data: Value) -> Result<Value> {
             Ok(Value::Array(history))
         }
         "prefs" | "layout" => {
+            if op == "prefs" && data.get("approvalTtl").is_some() {
+                let ttl = data["approvalTtl"]
+                    .as_u64()
+                    .context("审批有效期必须是整数秒")?;
+                ensure!(
+                    (30..=mcp::MAX_APPROVAL_TTL).contains(&ttl),
+                    "审批有效期需为 30..300 秒"
+                );
+            }
             app.db.put(op, &data.to_string())?;
             Ok(Value::Null)
         }
@@ -144,19 +168,44 @@ fn manage(hub: &Hub, op: &str, data: Value) -> Result<Value> {
             app.db.log(
                 &dev.name,
                 "保存设备权限",
-                &format!("{:?} / {:?}", dev.access, dev.mode),
+                &format!(
+                    "页面 {:?} / MCP {:?} ({:?})",
+                    dev.ui_access, dev.access, dev.mode
+                ),
             )?;
             Ok(json!(dev))
         }
+        "save_credential" => {
+            let submitted: Device = serde_json::from_value(data["device"].clone())?;
+            let password = data["password"]
+                .take()
+                .as_str()
+                .context("缺少凭据")?
+                .to_owned();
+            ensure!(!password.is_empty(), "凭据不能为空");
+            let (current, _) = app.db.device(&submitted.id)?;
+            ensure!(
+                current.same_connection(&submitted) && current.auth == submitted.auth,
+                "设备目标已变化"
+            );
+            let saved = app.db.save(current, Some(password))?;
+            app.invalidate();
+            app.db.log(&saved.name, "保存凭据", "凭据已更新")?;
+            Ok(json!(saved))
+        }
         "delete" => {
-            app.db.db.execute("DELETE FROM devices WHERE id=?", [id])?;
+            app.db.remove_device(id)?;
             app.invalidate();
             Ok(Value::Null)
         }
-        "aliases" => Ok(json!(app.db.aliases()?)),
-        "import" => Ok(json!(app.db.import(
+        "aliases" => Ok(json!(
+            app.db
+                .filter_aliases(scanned_aliases.context("缺少 SSH 配置扫描")?)?
+        )),
+        "import" => Ok(json!(app.db.import_scanned(
             serde_json::from_value(data["aliases"].clone())?,
-            data["group"].as_str().unwrap_or_default()
+            data["group"].as_str().unwrap_or_default(),
+            scanned_aliases.context("缺少 SSH 配置扫描")?,
         )?)),
         "save_group" => Ok(json!(app.db.save_group(serde_json::from_value(data)?)?)),
         "remove_group" => Ok(json!(app.db.remove_group(id)?)),
@@ -197,6 +246,26 @@ fn manage(hub: &Hub, op: &str, data: Value) -> Result<Value> {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TmuxInput {
+    Legacy(bool),
+    Spec {
+        enabled: bool,
+        #[serde(default)]
+        key: Option<String>,
+    },
+}
+
+impl From<TmuxInput> for ssh::TmuxSpec {
+    fn from(value: TmuxInput) -> Self {
+        match value {
+            TmuxInput::Legacy(enabled) => Self { enabled, key: None },
+            TmuxInput::Spec { enabled, key } => Self { enabled, key },
+        }
+    }
+}
+
 #[tauri::command]
 async fn open_session(
     app: tauri::AppHandle,
@@ -204,7 +273,7 @@ async fn open_session(
     sessions: State<'_, Sessions>,
     device: String,
     size: [u16; 2],
-    tmux: bool,
+    tmux: TmuxInput,
     output: Channel<Response>,
 ) -> IpcResult<String> {
     let wsl = device == "@wsl";
@@ -595,31 +664,8 @@ fn single_instance() -> Result<Option<std::os::windows::io::OwnedHandle>> {
 }
 
 #[tauri::command]
-fn work_pending(pending: bool) -> IpcResult<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::{FromRawHandle, OwnedHandle};
-        use windows_sys::Win32::System::Threading::CreateMutexW;
-        static BUSY: Mutex<Option<OwnedHandle>> = Mutex::new(None);
-        let mut guard = BUSY.lock().map_err(|_| "无法更新任务状态")?;
-        if !pending {
-            *guard = None;
-        } else if guard.is_none() {
-            let name: Vec<_> = format!("Local\\TernTTY.Work.{}\0", std::process::id())
-                .encode_utf16()
-                .collect();
-            // SAFETY: the name is NUL-terminated, and the successful handle has a single owner.
-            unsafe {
-                let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
-                if handle.is_null() {
-                    return Err("无法设置安装保护".into());
-                }
-                *guard = Some(OwnedHandle::from_raw_handle(handle));
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    let _ = pending;
+fn work_pending(work: State<backup::WorkState>, pending: bool) -> IpcResult<()> {
+    work.set_ui_busy(pending).map_err(err)?;
     Ok(())
 }
 #[tauri::command]
@@ -682,8 +728,9 @@ fn app_commands() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static
         plugins::plugin_manage,
         plugins::plugin_catalog,
         updates::check_update,
-        updates::download_update,
-        updates::install_update,
+        updates::update_status,
+        updates::apply_update,
+        updates::restart_for_update,
         updates::releases_page,
         plugins::run_plugin,
         plugins::live::follow_logs,
@@ -717,6 +764,15 @@ fn with_window_handlers(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                if win.state::<backup::WorkState>().busy() {
+                    let _ = win.emit("work-busy", true);
+                    return;
+                }
+                #[cfg(windows)]
+                if upgrade_exit_requested() {
+                    win.app_handle().exit(0);
+                    return;
+                }
                 win.state::<backup::Vault>().clear();
                 let _ = win.emit("backup-locked", ());
                 let _ = win.hide();
@@ -735,10 +791,32 @@ fn with_window_handlers(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
         })
 }
 
+#[cfg(windows)]
+fn upgrade_exit_requested() -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        EVENT_MODIFY_STATE, OpenEventW, WaitForSingleObject,
+    };
+    let name: Vec<u16> = format!("Local\\TernTTY.Upgrade.{}", std::process::id())
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    unsafe {
+        let event = OpenEventW(EVENT_MODIFY_STATE | 0x0010_0000, 0, name.as_ptr());
+        if event.is_null() {
+            return false;
+        }
+        let signaled = WaitForSingleObject(event, 0) == WAIT_OBJECT_0;
+        CloseHandle(event);
+        signaled
+    }
+}
+
 fn run() -> Result<()> {
     let Some(_instance) = single_instance()? else {
         return Ok(());
     };
+    updates::cleanup_old_ota_backups();
     let portable = std::env::current_exe()?
         .parent()
         .unwrap()
@@ -772,6 +850,7 @@ fn run() -> Result<()> {
                 .build(),
         )
         .manage(backup::Vault::default())
+        .manage(backup::WorkState::default())
         .manage(hub.clone())
         .manage(Sessions::default())
         .manage(plugins::Jobs::default())
@@ -789,8 +868,9 @@ fn run() -> Result<()> {
             }
             backup::start(app.handle().clone(), hub.clone());
             let open = MenuItem::with_id(app, "open", "打开 TernTTY", true, None::<&str>)?;
+            let approvals = MenuItem::with_id(app, "approvals", "查看待审批", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出并断开连接", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
+            let menu = Menu::with_items(app, &[&open, &approvals, &quit])?;
             let tray = TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("TernTTY")
@@ -798,6 +878,10 @@ fn run() -> Result<()> {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show(app),
+                    "approvals" => {
+                        show(app);
+                        let _ = app.emit_to("main", "open-approvals", ());
+                    }
                     "quit" => {
                         show(app);
                         let _ = app.emit_to("main", "quit-request", ());
@@ -815,12 +899,17 @@ fn run() -> Result<()> {
                     }
                 })
                 .build(app)?;
+            app.manage(approval_notify::ApprovalNotifier::start(
+                app.handle().clone(),
+            ));
             tauri::async_runtime::spawn(mcp::serve(hub.clone()));
             let normal = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png"))?;
             let pending = tauri::image::Image::from_bytes(include_bytes!("../icons/pending.png"))?;
             let handle = app.handle().clone();
+            let poll_hub = hub.clone();
             tauri::async_runtime::spawn(async move {
-                let mut previous = (0, 0);
+                let mut previous_ids: Vec<String> = vec![];
+                let mut previous_alerts = 0;
                 loop {
                     tokio::time::sleep(Duration::from_millis(700)).await;
                     #[cfg(unix)]
@@ -829,12 +918,28 @@ fn run() -> Result<()> {
                             show(&handle)
                         }
                     }
-                    let count = hub.lock().unwrap().pending.len();
+                    let ids = {
+                        let app = poll_hub.lock().unwrap();
+                        let mut ids: Vec<_> = app
+                            .pending
+                            .values()
+                            .map(|item| {
+                                (
+                                    item.info["order"].as_u64().unwrap_or_default(),
+                                    item.info["id"].as_str().unwrap_or_default().to_owned(),
+                                )
+                            })
+                            .collect();
+                        ids.sort_by_key(|(order, _)| *order);
+                        ids.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
+                    };
+                    let count = ids.len();
                     let alerts = PLUGIN_ALERTS.load(std::sync::atomic::Ordering::Relaxed);
-                    if (count, alerts) == previous {
+                    if ids == previous_ids && alerts == previous_alerts {
                         continue;
                     }
-                    previous = (count, alerts);
+                    previous_ids = ids.clone();
+                    previous_alerts = alerts;
                     let tooltip = if alerts > 0 {
                         format!("TernTTY · {alerts} 条插件提醒 · {count} 个操作待审批")
                     } else if count == 0 {
@@ -849,11 +954,15 @@ fn run() -> Result<()> {
                         pending.clone()
                     }));
                     let _ = handle.emit("queue-updated", count);
+                    handle
+                        .state::<approval_notify::ApprovalNotifier>()
+                        .update(ids);
                 }
             });
             tauri::async_runtime::spawn(async move {
                 loop {
                     tokio::time::sleep(Duration::from_secs(30)).await;
+                    hub.lock().unwrap().pool.prune();
                     transfers
                         .lock()
                         .unwrap()
@@ -869,18 +978,28 @@ fn run() -> Result<()> {
                 show(app)
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<mcp::Hub>().lock().unwrap().invalidate();
                 let sessions = std::mem::take(&mut *app.state::<Sessions>().lock().unwrap());
                 drop(sessions);
                 app.state::<Transfers>().lock().unwrap().clear();
+                let _ = app.state::<mcp::Hub>().lock().unwrap().db.checkpoint(true);
             }
         });
     Ok(())
 }
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() >= 2 && args[0] == "--ota-relaunch-helper" {
+        if let Err(err) = updates::run_ota_relaunch_helper(std::path::Path::new(&args[1])) {
+            eprintln!("TernTTY relaunch helper: {err:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if ssh::askpass() {
         return;
     }
-    if std::env::args().nth(1).as_deref() == Some("mcp") {
+    if args.first().map(String::as_str) == Some("mcp") {
         if let Err(err) = mcp::bridge() {
             eprintln!("{err:#}");
             std::process::exit(1)

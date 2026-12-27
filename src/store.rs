@@ -1,4 +1,4 @@
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,7 @@ use std::{
 };
 #[cfg(windows)]
 use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
+use zeroize::Zeroizing;
 
 pub fn uid() -> String {
     uuid::Uuid::new_v4().simple().to_string()
@@ -30,12 +31,11 @@ pub fn protect(value: &str, encrypt: bool) -> Result<String> {
         aead::*,
         rand::{SecureRandom, SystemRandom},
     };
-    use zeroize::Zeroizing;
     let vault = keyring::Entry::new("app.terntty.desktop", "local-key-v1")?;
-    let key = Zeroizing::new(match vault.get_secret() {
-        Ok(bytes) => bytes,
+    let key = match vault.get_secret() {
+        Ok(bytes) => Zeroizing::new(bytes),
         Err(keyring::Error::NoEntry) if encrypt => {
-            let mut buf = vec![0; 32];
+            let mut buf = Zeroizing::new(vec![0; 32]);
             SystemRandom::new()
                 .fill(&mut buf)
                 .map_err(|_| anyhow::anyhow!("随机数生成失败"))?;
@@ -43,15 +43,20 @@ pub fn protect(value: &str, encrypt: bool) -> Result<String> {
             buf
         }
         Err(e) => return Err(e.into()),
-    });
+    };
     let fail = || anyhow::anyhow!("系统钥匙串无法解锁凭据");
     let cipher = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key).map_err(|_| fail())?);
     if encrypt {
         let mut nonce = [0; 12];
         SystemRandom::new().fill(&mut nonce).map_err(|_| fail())?;
-        let mut data = value.as_bytes().to_vec();
+        let mut data = Zeroizing::new(Vec::with_capacity(value.len() + AES_256_GCM.tag_len()));
+        data.extend_from_slice(value.as_bytes());
         cipher
-            .seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut data)
+            .seal_in_place_append_tag(
+                Nonce::assume_unique_for_key(nonce),
+                Aad::empty(),
+                &mut *data,
+            )
             .map_err(|_| fail())?;
         Ok(STANDARD.encode([&nonce[..], &data].concat()))
     } else {
@@ -72,18 +77,46 @@ pub fn protect(value: &str, encrypt: bool) -> Result<String> {
 }
 #[cfg(windows)]
 pub fn protect(value: &str, encrypt: bool) -> Result<String> {
-    let mut bytes = if encrypt {
+    use zeroize::Zeroize;
+
+    #[derive(Default)]
+    struct Output(CRYPT_INTEGER_BLOB);
+    impl Output {
+        fn bytes(&self) -> &[u8] {
+            if self.0.pbData.is_null() || self.0.cbData == 0 {
+                return &[];
+            }
+            // DPAPI owns the allocation until this guard releases it.
+            unsafe { std::slice::from_raw_parts(self.0.pbData, self.0.cbData as usize) }
+        }
+    }
+    impl Drop for Output {
+        fn drop(&mut self) {
+            if !self.0.pbData.is_null() {
+                // DPAPI returns the allocation and its initialized length together.
+                unsafe {
+                    if self.0.cbData != 0 {
+                        std::slice::from_raw_parts_mut(self.0.pbData, self.0.cbData as usize)
+                            .zeroize();
+                    }
+                    LocalFree(self.0.pbData.cast());
+                }
+            }
+        }
+    }
+
+    let mut bytes = Zeroizing::new(if encrypt {
         value.as_bytes().to_vec()
     } else {
         STANDARD.decode(value)?
-    };
+    });
     let input = CRYPT_INTEGER_BLOB {
-        cbData: bytes.len() as u32,
+        cbData: u32::try_from(bytes.len())?,
         pbData: bytes.as_mut_ptr(),
     };
-    let mut output = CRYPT_INTEGER_BLOB::default();
-    unsafe {
-        let success = if encrypt {
+    let mut output = Output::default();
+    let success = unsafe {
+        if encrypt {
             CryptProtectData(
                 &input,
                 null(),
@@ -91,7 +124,7 @@ pub fn protect(value: &str, encrypt: bool) -> Result<String> {
                 null(),
                 null(),
                 CRYPTPROTECT_UI_FORBIDDEN,
-                &mut output,
+                &mut output.0,
             )
         } else {
             CryptUnprotectData(
@@ -101,17 +134,16 @@ pub fn protect(value: &str, encrypt: bool) -> Result<String> {
                 null(),
                 null(),
                 CRYPTPROTECT_UI_FORBIDDEN,
-                &mut output,
+                &mut output.0,
             )
-        };
-        ensure!(success != 0, "Windows 无法解锁凭据");
-        let result = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        LocalFree(output.pbData.cast());
-        if encrypt {
-            Ok(STANDARD.encode(result))
-        } else {
-            Ok(String::from_utf8(result)?)
         }
+    };
+    ensure!(success != 0, "Windows 无法解锁凭据");
+    let result = Zeroizing::new(output.bytes().to_vec());
+    if encrypt {
+        Ok(STANDARD.encode(&*result))
+    } else {
+        Ok(std::str::from_utf8(&result)?.to_owned())
     }
 }
 
@@ -120,6 +152,15 @@ pub fn protect(value: &str, encrypt: bool) -> Result<String> {
 pub enum Access {
     Off,
     Read,
+    Write,
+    All,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum UiAccess {
+    Read,
+    #[default]
     Write,
     All,
 }
@@ -168,6 +209,8 @@ pub struct Device {
     pub font_size: u8,
     pub color_scheme: String,
     pub access: Access,
+    #[serde(default)]
+    pub ui_access: UiAccess,
     pub mode: Mode,
     pub root: String,
     pub allow: Vec<String>,
@@ -192,6 +235,7 @@ impl Default for Device {
             font_size: 0,
             color_scheme: String::new(),
             access: Access::Off,
+            ui_access: UiAccess::Write,
             mode: Mode::Auto,
             root: String::new(),
             allow: vec![],
@@ -271,20 +315,123 @@ impl Device {
     }
 }
 
+// Audit retention runs on startup and every 100 writes on the app's sole writer.
+pub const AUDIT_RETENTION_DAYS: u64 = 30;
+pub const AUDIT_MAX_ROWS: u64 = 50_000;
+const AUDIT_PRUNE_INTERVAL: i64 = 100;
+
 pub struct Store {
     pub db: Connection,
 }
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         let db = Connection::open(path)?;
-        db.execute_batch("PRAGMA busy_timeout=3000;
+        db.execute_batch(
+            "PRAGMA busy_timeout=3000;
+            PRAGMA foreign_keys=ON;",
+        )?;
+        if db.path().is_some_and(|path| !path.is_empty()) {
+            let mode: String = db.query_row("PRAGMA main.journal_mode=WAL", [], |r| r.get(0))?;
+            if mode != "wal" {
+                eprintln!(
+                    "SQLite WAL unavailable for {}; journal mode is {mode}",
+                    path.display()
+                );
+            }
+            db.execute_batch("PRAGMA main.synchronous=FULL;")?;
+        }
+        db.execute_batch("
             CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, data TEXT NOT NULL, secret TEXT NOT NULL DEFAULT '');
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS session_counts(day TEXT PRIMARY KEY, remote INTEGER NOT NULL, local INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, ts INTEGER,device TEXT,action TEXT,result TEXT);")?;
+            CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, ts INTEGER,device TEXT,action TEXT,result TEXT);
+            CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit(ts);")?;
         let store = Self { db };
         store.migrate_groups()?;
+        store.cleanup_orphans()?;
+        store.init_audit()?;
         Ok(store)
+    }
+
+    fn cleanup_orphans(&self) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM unselected WHERE device NOT IN (SELECT id FROM devices)",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn checkpoint(&self, exiting: bool) -> Result<()> {
+        ensure!(self.db.is_autocommit(), "数据库事务期间无法执行检查点");
+        let sql = if exiting {
+            "PRAGMA main.wal_checkpoint(TRUNCATE)"
+        } else {
+            "PRAGMA main.wal_checkpoint(PASSIVE)"
+        };
+        let (busy, log, checkpointed): (i64, i64, i64) = self
+            .db
+            .query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        if busy != 0 || log > checkpointed {
+            // TRUNCATE already waits up to busy_timeout; PASSIVE never waits for readers.
+            eprintln!(
+                "SQLite checkpoint incomplete (busy={busy}, log={log}, checkpointed={checkpointed})"
+            );
+        }
+        Ok(())
+    }
+
+    fn expire_audit(conn: &Connection) -> Result<()> {
+        let cutoff = now().saturating_sub(AUDIT_RETENTION_DAYS * 24 * 3600);
+        conn.execute("DELETE FROM audit WHERE ts < ?1", params![cutoff])?;
+        Ok(())
+    }
+
+    fn init_audit(&self) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        Self::expire_audit(&tx)?;
+        tx.execute(
+            "DELETE FROM audit WHERE id <= (SELECT id FROM audit ORDER BY id DESC LIMIT 1 OFFSET ?1)",
+            params![AUDIT_MAX_ROWS as i64],
+        )?;
+        tx.execute_batch(
+            "CREATE TEMP TABLE audit_counts(rows INTEGER NOT NULL, writes INTEGER NOT NULL);
+            INSERT INTO audit_counts SELECT count(*), 0 FROM main.audit;
+            CREATE TEMP TRIGGER audit_insert AFTER INSERT ON main.audit BEGIN
+                UPDATE audit_counts SET rows=rows+1, writes=writes+1;
+            END;
+            CREATE TEMP TRIGGER audit_delete AFTER DELETE ON main.audit BEGIN
+                UPDATE audit_counts SET rows=rows-1;
+            END;",
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn prune_audit(&self) -> Result<()> {
+        Self::expire_audit(&self.db)?;
+        let rows: i64 = self
+            .db
+            .query_row("SELECT rows FROM temp.audit_counts", [], |r| r.get(0))?;
+        let excess = rows - AUDIT_MAX_ROWS as i64;
+        if excess > 0 {
+            self.db.execute(
+                "DELETE FROM audit WHERE id <= (SELECT id FROM audit ORDER BY id ASC LIMIT 1 OFFSET ?1)",
+                [excess - 1],
+            )?;
+        }
+        self.db
+            .execute("UPDATE temp.audit_counts SET writes=0", [])?;
+        Ok(())
+    }
+
+    pub fn remove_device(&self, id: &str) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute("DELETE FROM unselected WHERE device=?", [id])?;
+        tx.execute("DELETE FROM devices WHERE id=?", [id])?;
+        tx.commit()?;
+        Ok(())
     }
     pub fn get(&self, key: &str) -> Result<Option<String>> {
         Ok(self
@@ -302,9 +449,7 @@ impl Store {
     pub fn devices(&self) -> Result<Vec<Device>> {
         let mut stmt = self.db.prepare("SELECT data FROM devices WHERE id NOT IN (SELECT device FROM unselected) ORDER BY rowid")?;
         let values = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        values
-            .map(|result| Ok(serde_json::from_str(&result?)?))
-            .collect()
+        values.map(|result| parse_device(&result?)).collect()
     }
     pub fn device(&self, id: &str) -> Result<(Device, String)> {
         let (data, secret): (String, String) =
@@ -312,9 +457,10 @@ impl Store {
                 .query_row("SELECT data,secret FROM devices WHERE id=? AND id NOT IN (SELECT device FROM unselected)", [id], |row| {
                     Ok((row.get(0)?, row.get(1)?))
                 })?;
-        Ok((serde_json::from_str(&data)?, secret))
+        Ok((parse_device(&data)?, secret))
     }
     pub fn save(&self, mut dev: Device, password: Option<String>) -> Result<Device> {
+        let password = password.map(Zeroizing::new);
         dev.validate()?;
         self.require_group(&dev.group)?;
         let mut secret = if dev.id.is_empty() {
@@ -365,7 +511,7 @@ impl Store {
                     ..Device::default()
                 };
                 if old_group == "SSH Config" && dev == defaults {
-                    self.db.execute(
+                    tx.execute(
                         "INSERT INTO unselected VALUES(?,?)",
                         params![dev.id, dev.host],
                     )?;
@@ -373,7 +519,7 @@ impl Store {
                     let key = old_group.to_ascii_lowercase();
                     if !legacy.contains_key(&key) {
                         let id = uid();
-                        self.db.execute(
+                        tx.execute(
                             "INSERT INTO device_groups VALUES(?,?,'')",
                             params![id, old_group],
                         )?;
@@ -498,22 +644,34 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
-    pub fn aliases(&self) -> Result<Vec<String>> {
-        let dir = dirs::home_dir()
-            .ok_or_else(|| anyhow::anyhow!("找不到用户目录"))?
-            .join(".ssh");
+    pub fn scan_aliases() -> Result<Vec<String>> {
+        let dir = dirs::home_dir().context("找不到用户目录")?.join(".ssh");
         let mut aliases = vec![];
         read_hosts(&dir.join("config"), &dir, &mut aliases, 0)?;
+        Ok(aliases)
+    }
+    pub fn filter_aliases(&self, mut raw: Vec<String>) -> Result<Vec<String>> {
         let mut seen: HashSet<_> = self
             .devices()?
             .into_iter()
             .map(|dev| dev.host.to_ascii_lowercase())
             .collect();
-        aliases.retain(|name| seen.insert(name.to_ascii_lowercase()));
-        Ok(aliases)
+        raw.retain(|name| seen.insert(name.to_ascii_lowercase()));
+        Ok(raw)
+    }
+    pub fn aliases(&self) -> Result<Vec<String>> {
+        self.filter_aliases(Self::scan_aliases()?)
     }
     pub fn import(&self, selected: Vec<String>, group: &str) -> Result<Vec<Device>> {
-        let available: HashSet<_> = self.aliases()?.into_iter().collect();
+        self.import_scanned(selected, group, Self::scan_aliases()?)
+    }
+    pub fn import_scanned(
+        &self,
+        selected: Vec<String>,
+        group: &str,
+        raw: Vec<String>,
+    ) -> Result<Vec<Device>> {
+        let available: HashSet<_> = self.filter_aliases(raw)?.into_iter().collect();
         ensure!(!selected.is_empty(), "请勾选设备");
         ensure!(
             selected.iter().all(|name| available.contains(name)),
@@ -564,11 +722,29 @@ impl Store {
         Ok(stmt.query_map([],|row| Ok(json!({"day":row.get::<_,String>(0)?,"remote":row.get::<_,u64>(1)?,"local":row.get::<_,u64>(2)?})))?.collect::<rusqlite::Result<_>>()?)
     }
     pub fn log(&self, dev: &str, action: &str, result: &str) -> Result<()> {
-        self.db.execute(
-            "INSERT INTO audit(ts,device,action,result) VALUES(?,?,?,?)",
-            params![now(), dev, action, result],
-        )?;
-        Ok(())
+        // SAVEPOINT keeps INSERT + retention prune atomic both on its own and
+        // when the caller already opened a transaction (e.g. backup merge).
+        self.db.execute_batch("SAVEPOINT terntty_audit")?;
+        let write = (|| -> Result<()> {
+            self.db.execute(
+                "INSERT INTO audit(ts,device,action,result) VALUES(?,?,?,?)",
+                params![now(), dev, action, result],
+            )?;
+            let writes: i64 =
+                self.db
+                    .query_row("SELECT writes FROM temp.audit_counts", [], |r| r.get(0))?;
+            if writes >= AUDIT_PRUNE_INTERVAL {
+                self.prune_audit()?;
+            }
+            self.db.execute_batch("RELEASE SAVEPOINT terntty_audit")?;
+            Ok(())
+        })();
+        if write.is_err() {
+            let _ = self.db.execute_batch(
+                "ROLLBACK TO SAVEPOINT terntty_audit; RELEASE SAVEPOINT terntty_audit",
+            );
+        }
+        write
     }
     pub fn history(&self) -> Result<Value> {
         let mut stmt = self
@@ -582,6 +758,19 @@ impl Store {
         })?;
         Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
     }
+}
+
+fn parse_device(raw: &str) -> Result<Device> {
+    let val: Value = serde_json::from_str(raw)?;
+    let has_ui_access = val.get("ui_access").is_some();
+    let mut dev: Device = serde_json::from_value(val)?;
+    if !has_ui_access {
+        dev.ui_access = match dev.access {
+            Access::All => UiAccess::All,
+            Access::Write | Access::Read | Access::Off => UiAccess::Write,
+        };
+    }
+    Ok(dev)
 }
 
 fn read_hosts(file: &Path, dir: &Path, aliases: &mut Vec<String>, depth: u8) -> Result<()> {
@@ -737,6 +926,9 @@ mod tests {
         assert!(store.save(dev.clone(), None).is_err());
         dev = store.save(dev, Some("sample value".into()))?;
         assert!(dev.saved);
+        let (_, cipher) = store.device(&dev.id)?;
+        assert_eq!(*Zeroizing::new(protect(&cipher, false)?), "sample value");
+        assert!(protect("invalid stored credential", false).is_err());
         dev.auth = Auth::Key;
         assert!(store.save(dev.clone(), None).is_err());
         dev.key = "sample".into();
@@ -747,6 +939,380 @@ mod tests {
         store.session_opened(false)?;
         assert_eq!(store.activity()?.len(), 7);
         assert_eq!(store.activity()?[6]["remote"], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn foreign_keys_enabled_and_delete_cleans_unselected_and_orphans() -> Result<()> {
+        let store = Store::open(Path::new(":memory:"))?;
+        let enabled: i64 = store
+            .db
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
+        assert_eq!(enabled, 1, "PRAGMA foreign_keys must be ON");
+
+        // Inserting an unselected row referencing a missing device must fail.
+        assert!(
+            store
+                .db
+                .execute("INSERT INTO unselected VALUES('ghost','ghost')", [])
+                .is_err()
+        );
+
+        let dev = store.save(
+            Device {
+                name: "keep".into(),
+                host: "keep.example".into(),
+                ..Default::default()
+            },
+            None,
+        )?;
+        store.db.execute(
+            "INSERT INTO unselected(device, alias) VALUES(?, ?)",
+            params![dev.id, "keep-alias"],
+        )?;
+        store.remove_device(&dev.id)?;
+        assert_eq!(
+            store.db.query_row(
+                "SELECT count(*) FROM unselected WHERE device=?",
+                [&dev.id],
+                |r| r.get::<_, i64>(0)
+            )?,
+            0
+        );
+        assert!(store.device(&dev.id).is_err());
+        assert_eq!(store.devices()?.len(), 0);
+
+        // Simulate legacy database with pre-existing orphans created while FK was OFF.
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("legacy-orphan.db");
+        {
+            let raw = Connection::open(&path)?;
+            raw.execute_batch("PRAGMA foreign_keys=OFF;
+                CREATE TABLE devices(id TEXT PRIMARY KEY, data TEXT NOT NULL, secret TEXT NOT NULL DEFAULT '');
+                CREATE TABLE unselected(device TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, alias TEXT NOT NULL COLLATE NOCASE);")?;
+            raw.execute(
+                "INSERT INTO unselected VALUES('orphan-id','orphan-host')",
+                [],
+            )?;
+        }
+        let opened = Store::open(&path)?;
+        assert_eq!(
+            opened
+                .db
+                .query_row("SELECT count(*) FROM unselected", [], |r| r
+                    .get::<_, i64>(0))?,
+            0,
+            "legacy orphan unselected rows must be cleaned on open"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn audit_prunes_at_startup_and_every_hundred_writes() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("audit.sqlite");
+        let cutoff = now() - AUDIT_RETENTION_DAYS * 24 * 3600;
+        {
+            let db = Store::open(&path)?;
+            db.db.execute(
+                "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<?1)
+                 INSERT INTO audit(id,ts,device) SELECT n*11,?2,'seed' FROM seq",
+                params![AUDIT_MAX_ROWS + 2, now()],
+            )?;
+            db.db.execute(
+                "INSERT INTO audit(ts,device) VALUES(?1,'expired')",
+                [cutoff - 5],
+            )?;
+        }
+        let store = Store::open(&path)?;
+        let isolated = Store::open(Path::new(":memory:"))?;
+        let stats = |db: &Store| -> Result<(i64, i64, i64)> {
+            Ok(db.db.query_row(
+                "SELECT count(*), coalesce(min(id),0), (SELECT writes FROM temp.audit_counts) FROM audit",
+                [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?)
+        };
+        let cap = AUDIT_MAX_ROWS as i64;
+        assert_eq!(stats(&store)?, (cap, 33, 0));
+        let plan: String = store.db.query_row(
+            "EXPLAIN QUERY PLAN DELETE FROM audit WHERE ts < ?1",
+            [cutoff],
+            |row| row.get(3),
+        )?;
+        assert!(plan.contains("idx_audit_ts"), "{plan}");
+        let prune_plan: String = store.db.query_row(
+            "EXPLAIN QUERY PLAN DELETE FROM audit WHERE id <= (SELECT id FROM audit ORDER BY id ASC LIMIT 1 OFFSET 99)",
+            [], |row| row.get(3),
+        )?;
+        assert!(
+            prune_plan.contains("USING INTEGER PRIMARY KEY"),
+            "{prune_plan}"
+        );
+        store.db.execute(
+            "INSERT INTO audit(ts,device) VALUES(?1,'expired')",
+            [cutoff - 5],
+        )?;
+        let started = std::time::Instant::now();
+        for _ in 0..98 {
+            store.log("test", "test", "ok")?;
+        }
+        eprintln!(
+            "98 steady writes at 50,000 audit rows: {:?}",
+            started.elapsed()
+        );
+        isolated.log("independent", "test", "ok")?;
+        assert_eq!(stats(&store)?, (cap + 99, 33, 99));
+        assert_eq!(stats(&isolated)?, (1, 1, 1));
+        let tx = store.db.unchecked_transaction()?;
+        store.log("rolled-back", "test", "ok")?;
+        assert_eq!(stats(&store)?, (cap, 1122, 0));
+        tx.rollback()?;
+        assert_eq!(stats(&store)?, (cap + 99, 33, 99));
+
+        store.db.execute_batch(
+            "CREATE TRIGGER fail_prune BEFORE DELETE ON audit
+            WHEN OLD.device='expired' BEGIN SELECT RAISE(FAIL, 'denied'); END;",
+        )?;
+        assert!(store.log("rejected", "test", "ok").is_err());
+        assert_eq!(stats(&store)?, (cap + 99, 33, 99));
+        store.db.execute_batch("DROP TRIGGER fail_prune;")?;
+        store.log("kept", "test", "ok")?;
+        assert_eq!(stats(&store)?, (cap, 1122, 0));
+        assert_eq!(
+            store.db.query_row(
+                "SELECT count(*) FROM audit WHERE device IN ('rejected','rolled-back','expired')",
+                [],
+                |r| r.get::<_, i64>(0),
+            )?,
+            0
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn audit_exactly_at_limit_and_legacy_table_without_foreign_key() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("legacy.sqlite");
+        {
+            let db = Connection::open(&path)?;
+            db.execute_batch(
+                "CREATE TABLE unselected(device TEXT PRIMARY KEY, alias TEXT NOT NULL);
+                INSERT INTO unselected VALUES('orphan','unused');",
+            )?;
+        }
+        let store = Store::open(&path)?;
+        assert_eq!(
+            store
+                .db
+                .query_row("SELECT count(*) FROM unselected", [], |r| r
+                    .get::<_, i64>(0))?,
+            0
+        );
+        let dev = store.save(
+            Device {
+                name: "legacy".into(),
+                host: "legacy.example".into(),
+                ..Default::default()
+            },
+            None,
+        )?;
+        store
+            .db
+            .execute("INSERT INTO unselected VALUES(?,'legacy')", [&dev.id])?;
+        store.remove_device(&dev.id)?;
+        assert_eq!(
+            store
+                .db
+                .query_row("SELECT count(*) FROM unselected", [], |r| r
+                    .get::<_, i64>(0))?,
+            0
+        );
+        store.db.execute(
+            "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<?1)
+             INSERT INTO audit(id,ts) SELECT n,?2 FROM seq",
+            params![AUDIT_MAX_ROWS - 100, now()],
+        )?;
+        drop(store);
+        let store = Store::open(&path)?;
+        for _ in 0..100 {
+            store.log("test", "test", "ok")?;
+        }
+        assert_eq!(
+            store
+                .db
+                .query_row("SELECT count(*) FROM audit", [], |r| r.get::<_, u64>(0))?,
+            AUDIT_MAX_ROWS
+        );
+        assert_eq!(
+            store
+                .db
+                .query_row("SELECT min(id) FROM audit", [], |r| r.get::<_, u64>(0))?,
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn wal_checkpoint_with_reader_and_reopen() -> Result<()> {
+        let memory = Store::open(Path::new(":memory:"))?;
+        assert_eq!(
+            memory
+                .db
+                .query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))?,
+            "memory"
+        );
+        memory.checkpoint(false)?;
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("wal.sqlite");
+        let store = Store::open(&path)?;
+        assert_eq!(
+            store
+                .db
+                .query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))?,
+            "wal"
+        );
+        assert_eq!(
+            store
+                .db
+                .query_row("PRAGMA synchronous", [], |r| r.get::<_, i64>(0))?,
+            2
+        );
+        store.put("recent-write", "one")?;
+        let reader = Connection::open(&path)?;
+        reader.execute_batch("BEGIN; SELECT * FROM settings;")?;
+        store.put("recent-write", "two")?;
+        store.checkpoint(false)?;
+        store.db.busy_timeout(std::time::Duration::ZERO)?;
+        let (busy, _, _): (i64, i64, i64) =
+            store
+                .db
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?;
+        assert_eq!(busy, 1);
+        store.checkpoint(true)?;
+        reader.execute_batch("ROLLBACK;")?;
+        store.checkpoint(true)?;
+        drop(reader);
+        drop(store);
+        assert_eq!(
+            Store::open(&path)?.get("recent-write")?.as_deref(),
+            Some("two")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn scanned_import_rechecks_config_devices_and_groups() -> Result<()> {
+        let db = Store::open(Path::new(":memory:"))?;
+        let temp = tempfile::tempdir()?;
+        let config = temp.path().join("config");
+        let scan = || -> Result<Vec<String>> {
+            let mut aliases = vec![];
+            read_hosts(&config, temp.path(), &mut aliases, 0)?;
+            Ok(aliases)
+        };
+        fs::write(&config, "Host sample backup BACKUP")?;
+        assert_eq!(db.filter_aliases(scan()?)?, ["sample", "backup"]);
+        fs::write(&config, "Host backup third")?;
+        assert!(
+            db.import_scanned(vec!["sample".into()], "", scan()?)
+                .is_err()
+        );
+        let selected = vec!["backup".into(), "backup".into()];
+        assert!(
+            db.import_scanned(selected.clone(), "deleted-group", scan()?)
+                .is_err()
+        );
+        assert_eq!(db.import_scanned(selected.clone(), "", scan()?)?.len(), 1);
+        assert!(db.import_scanned(selected, "", scan()?).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn audit_savepoint_failure_rolls_back_without_partial_writes() -> Result<()> {
+        let store = Store::open(Path::new(":memory:"))?;
+        store.log("before", "ok", "ok")?;
+        // Force failure mid-log via a temporary trigger on insert of a specific device.
+        store.db.execute_batch(
+            "CREATE TRIGGER fail_audit BEFORE INSERT ON audit WHEN NEW.device='boom' BEGIN SELECT RAISE(FAIL, 'denied'); END",
+        )?;
+        assert!(store.log("boom", "bad", "bad").is_err());
+        let total: i64 =
+            store
+                .db
+                .query_row("SELECT count(*) FROM audit WHERE device='boom'", [], |r| {
+                    r.get(0)
+                })?;
+        assert_eq!(total, 0);
+        // Subsequent writes still work (no dangling savepoint / transaction state).
+        store.log("after", "ok", "ok")?;
+        assert_eq!(
+            store
+                .db
+                .query_row("SELECT count(*) FROM audit", [], |r| r.get::<_, i64>(0))?,
+            2
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn ui_access_migrates_legacy_and_decouples_from_mcp() -> Result<()> {
+        let store = Store::open(Path::new(":memory:"))?;
+        for (id, access) in [
+            ("legacy-all", "all"),
+            ("legacy-write", "write"),
+            ("legacy-read", "read"),
+            ("legacy-off", "off"),
+        ] {
+            store.db.execute(
+                "INSERT INTO devices(id,data,secret) VALUES(?,?, '')",
+                params![
+                    id,
+                    json!({
+                        "id": id,
+                        "name": id,
+                        "host": "example.test",
+                        "access": access,
+                    })
+                    .to_string()
+                ],
+            )?;
+        }
+        let by_id = |id: &str| store.device(id).map(|(d, _)| d);
+        assert_eq!(by_id("legacy-all")?.ui_access, UiAccess::All);
+        assert_eq!(by_id("legacy-write")?.ui_access, UiAccess::Write);
+        assert_eq!(by_id("legacy-read")?.ui_access, UiAccess::Write);
+        assert_eq!(by_id("legacy-off")?.ui_access, UiAccess::Write);
+
+        // Decoupled combinations round-trip without cross-contamination.
+        let ui_only = store.save(
+            Device {
+                name: "ui-only".into(),
+                host: "ui.example".into(),
+                access: Access::Off,
+                ui_access: UiAccess::All,
+                ..Default::default()
+            },
+            None,
+        )?;
+        let loaded_ui = store.device(&ui_only.id)?.0;
+        assert_eq!(loaded_ui.access, Access::Off);
+        assert_eq!(loaded_ui.ui_access, UiAccess::All);
+
+        let mcp_only = store.save(
+            Device {
+                name: "mcp-only".into(),
+                host: "mcp.example".into(),
+                access: Access::All,
+                ui_access: UiAccess::Read,
+                ..Default::default()
+            },
+            None,
+        )?;
+        let loaded_mcp = store.device(&mcp_only.id)?.0;
+        assert_eq!(loaded_mcp.access, Access::All);
+        assert_eq!(loaded_mcp.ui_access, UiAccess::Read);
         Ok(())
     }
 }

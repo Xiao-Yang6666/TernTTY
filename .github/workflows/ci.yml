@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-22.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libdbus-1-dev openssh-client gnome-keyring dbus-x11 docker.io
+      - name: Select stable Rust and components
+        shell: bash
+        run: rustup update stable && rustup default stable && rustup component add rustfmt clippy
+      - name: Build UI and verify release metadata
+        shell: bash
+        run: |
+          npm ci
+          npm run build
+          node packaging/check-release.mjs
+          node --test tests/extensions.test.mjs tests/release.test.mjs
+      - name: Rust format and lint
+        shell: bash
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Rust tests in isolated Linux session
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          test -n "$(command -v dbus-run-session)"
+          dbus-run-session -- bash -c 'export HOME="$RUNNER_TEMP/test-home"; export XDG_RUNTIME_DIR="$RUNNER_TEMP/test-runtime"; mkdir -p "$HOME" "$XDG_RUNTIME_DIR"; cargo test --locked --workspace'
+      - name: Rust tests
+        if: runner.os != 'Linux'
+        shell: bash
+        run: cargo test --locked --workspace
+      - name: Windows UI and installer checks
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:TERN_PREVIEW = Join-Path $env:RUNNER_TEMP 'tern-screenshots'
+          node tests/ui.mjs
+          if ($LASTEXITCODE) { exit 1 }
+          node tests/term-selection.mjs
+          if ($LASTEXITCODE) { exit 1 }

@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node build.mjs",
     "screenshots": "npm run build && node tests/screenshots.mjs",
-    "test": "npm run build && node --test tests/extensions.test.mjs && node tests/ui.mjs",
+    "test": "npm run build && node --test tests/extensions.test.mjs tests/release.test.mjs && node tests/ui.mjs && node tests/term-selection.mjs",
     "dev": "npm run build && cargo run",
     "release": "npm run build && cargo build --release"
   },

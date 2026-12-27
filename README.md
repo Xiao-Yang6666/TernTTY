@@ -5,7 +5,7 @@
   <p>
     <a href="https://github.com/Xiao-Yang6666/TernTTY/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Xiao-Yang6666/TernTTY?style=flat-square&color=37b898&label=download"></a>
     <a href="https://github.com/Xiao-Yang6666/TernTTY/actions/workflows/release.yml"><img alt="Desktop build" src="https://img.shields.io/github/actions/workflow/status/Xiao-Yang6666/TernTTY/release.yml?style=flat-square&label=desktop"></a>
-    <a href="LICENSE"><img alt="MITNC-1.0" src="https://img.shields.io/badge/license-MITNC--1.0-red?style=flat-square"></a>
+    <a href="LICENSE"><img alt="MITNC-1.0" src="https://img.shields.io/badge/license-MITNC--1.0-7e8cda?style=flat-square"></a>
     <img alt="Rust and Tauri" src="https://img.shields.io/badge/Rust-Tauri_2-303743?style=flat-square&logo=rust">
   </p>
   <p>简体中文 · <a href="README.en.md">English</a></p>
@@ -77,7 +77,10 @@
 - **增量恢复**　两边新增的设备都会保留，冲突时才需要选择。备份包含设备配置、分组、偏好、常用命令、工作空间、目录收藏、容器星标和插件清单。登录密码、私钥内容与 MCP 令牌留在原机。
 - **工作区**　文件、隧道与 Docker 入口常驻 SSH 终端下方，面板可移至右侧、悬浮或最大化。直接编辑 YAML 等远程文本，预览 Markdown，按级别和关键词筛选容器日志。
 - **版本更新**　状态栏提示新版本，在「设置 → 通用」检查并下载。Windows 安装版支持确认后重启升级。插件中心列出当前版本、可升级版本和更新按钮。
+- **发行与恢复**　Windows 安装版和绿色版都使用签名的 `Portable.zip` 原地替换，完成后重启应用。Linux 与 macOS 用户手动安装经过 SHA-256 校验的发行包。离线恢复前请完全退出应用，保留当前数据库及其 sidecar 文件的整套副本，并在隔离目录校验快照，恢复时不要把新主库和旧 WAL 混用。凭据仍依赖原系统账户，本机安全快照不能当作跨机备份。
 - **主题与插件**　六套内置配色，按需安装 Docker 容器、日志检测、ClamAV 文件检查和会话概览。插件中心悬浮打开。Docker 1.2.1 支持容器终端、文件管理及日志分析。按设备开放 MCP 工具，默认关闭。文件覆盖、服务启停与重启必须审批。恢复备份时只读取插件清单，安装和授权由你确认。
+
+MCP 模板仅开放固定查询和受限文件路径。审批票据默认 90 秒，可在 30 至 300 秒内设置，待审批队列最多保留 24 条。设备可见列表包含环境和风险能力范围，审批通知可从托盘入口打开，权限关闭或票据过期后仍需重新审批。SSH 网络重连默认关闭，开启后最多按 3、7、15 秒重试三次，tmux 会话按 pane key 隔离。
 
 ## 从源码运行
 
@@ -92,4 +95,4 @@ npm run dev
 
 想贡献一个配色、状态栏组件或插件？从[外观扩展格式](extensions/README.md)、[Rust 插件示例](https://github.com/Xiao-Yang6666/TernTTY-Plugins/tree/main/plugins/overview)和[贡献指南](CONTRIBUTING.md)开始。
 
-[版本记录](CHANGELOG.md) · [安全反馈](SECURITY.md) · [MITNC-1.0](LICENSE)
+[版本记录](CHANGELOG.md) · [安全反馈](SECURITY.md) · [MITNC-1.0 许可证](LICENSE)

@@ -12,6 +12,15 @@ let term,
   active = false,
   typing = false;
 const send = (data) => channel.postMessage(data);
+function resize() {
+  if (!active) return;
+  fit.fit();
+  send({ cols: term.cols, rows: term.rows });
+}
+function paint(theme) {
+  document.body.style.backgroundColor = theme.background;
+  document.body.style.color = theme.foreground;
+}
 channel.onmessage = ({ data }) => {
   if (data.init) {
     term?.dispose();
@@ -19,8 +28,7 @@ channel.onmessage = ({ data }) => {
     fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
-    document.body.style.background = data.init.theme.background;
-    document.body.style.color = data.init.theme.foreground;
+    paint(data.init.theme);
     term.write(data.screen);
     active = true;
     // Only forward keyboard input. Terminal replies originate in the owner.
@@ -28,9 +36,12 @@ channel.onmessage = ({ data }) => {
       if (active && typing) send({ input });
     });
     status.textContent = data.title + ' · 关闭此窗口可返回原标签';
-    fit.fit();
-    send({ cols: term.cols, rows: term.rows });
+    resize();
     term.focus();
+  } else if (data.appearance && active) {
+    term.options = data.appearance;
+    paint(data.appearance.theme);
+    resize();
   } else if (data.output && active) term.write(data.output);
   else if (data.end) {
     active = false;
@@ -60,12 +71,7 @@ host.addEventListener(
   },
   true,
 );
-new ResizeObserver(() => {
-  if (active) {
-    fit.fit();
-    send({ cols: term.cols, rows: term.rows });
-  }
-}).observe(host);
+new ResizeObserver(resize).observe(host);
 window.addEventListener('pagehide', () => {
   send({ leave: true });
   channel.close();

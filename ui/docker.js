@@ -6,7 +6,7 @@ import { logRows, filterRows } from './log-lines.js';
 
 export function dockerPanel(
   root,
-  { tool, id, name, access, deviceId, workspace, restore, stars, saveStars },
+  { tool, id, name, uiAccess, deviceId, workspace, restore, stars, saveStars, onEditPolicy },
 ) {
   const $ = (selector) => root.querySelector(selector);
   root.className = 'docker';
@@ -29,7 +29,8 @@ export function dockerPanel(
     filter = $('#docker-filter'),
     slot = $('#docker-view'),
     notice = $('#docker-summary');
-  const write = ['all', 'write'].includes(access);
+  const pageAccess = uiAccess || 'write';
+  const write = ['all', 'write'].includes(pageAccess);
   const states = new Map([
     ['running', '运行中'],
     ['exited', '已退出'],
@@ -298,13 +299,23 @@ export function dockerPanel(
       })
       .join('');
     meta.innerHTML = `<div class="line">${picker}<div id="container-tabs" role="group" aria-label="已打开的容器">${tabs}</div>
-      ${workspace && c.state === 'running' && ['read', 'write', 'all'].includes(access) && tool.workspace?.files ? `<button class="icon" data-resource="files" title="容器文件" aria-label="容器文件">${icon('FolderOpen', 15)}</button>` : ''}
-      ${workspace && c.state === 'running' && tool.workspace?.terminal ? `<button class="icon" data-resource="terminal" aria-label="容器终端" ${access === 'all' && tool.terminalScopes?.includes(deviceId) ? 'title="容器终端"' : 'disabled title="需设备全部权限，并在插件管理中授权容器终端"'}>${icon('Terminal', 15)}</button>` : ''}
+      ${workspace && c.state === 'running' && tool.workspace?.files ? `<button class="icon" data-resource="files" title="容器文件（${pageAccess === 'read' ? '只读' : '可读写'}）" aria-label="容器文件">${icon('FolderOpen', 15)}</button>` : ''}
+      ${workspace && c.state === 'running' && tool.workspace?.terminal ? `<button class="icon" data-resource="terminal" aria-label="容器终端" ${pageAccess === 'all' && tool.terminalScopes?.includes(deviceId) ? 'title="容器终端"' : 'disabled title="需将设备页面手动权限设为「全部」，并在插件管理中授权容器终端"'}>${icon('Terminal', 15)}</button>` : ''}
       <button class="icon" data-pin="${esc(c.id)}" aria-pressed="${pinned.has(c.id)}" title="${pinned.has(c.id) ? '取消固定' : '固定当前容器'}">${icon('Star', 14)}</button>
       <button class="icon" id="docker-compare" title="与另一个已打开的容器对比" aria-pressed="${!!comparison}">${icon('Columns2', 14)}</button>
       <button class="text" id="container-details" aria-expanded="false" title="镜像、容器 ID、创建时间和端口">${t('详情')} ${icon('ChevronDown', 13)}</button>
       <small class="container-state ${c.state === 'running' ? 'active' : ''}">${esc(stateName(c))}</small>
-      ${!write ? '<small class="read-badge" title="设备设为读写或全部时，可确认启动、停止和重启">' + icon('ShieldCheck', 12) + '只读</small>' : c.state === 'running' ? action('restart', '重启') + action('stop', '停止') : ['created', 'exited'].includes(c.state) ? action('start', '启动') : ''}</div>
+      ${
+        !write
+          ? onEditPolicy
+            ? `<button type="button" class="read-badge" data-open-policy title="设备页面手动权限为只读，点击调整权限（不影响 MCP）">${icon('ShieldCheck', 12)}只读</button>`
+            : `<small class="read-badge" title="设备页面手动权限为只读，请在主窗口的设备权限中调整">${icon('ShieldCheck', 12)}只读</small>`
+          : c.state === 'running'
+            ? action('restart', '重启') + action('stop', '停止')
+            : ['created', 'exited'].includes(c.state)
+              ? action('start', '启动')
+              : ''
+      }</div>
       <div id="docker-info" hidden><strong>${esc(c.name)} · ${esc(c.status)}</strong><p title="${esc(c.id)}">${esc(c.id.slice(0, 12))} · ${esc(c.image)} · ${esc(c.created)}</p>
       <small>端口　${esc(c.ports || '无映射')}</small><p id="extra-details"></p></div>`;
     syncButtons();
@@ -325,6 +336,7 @@ export function dockerPanel(
   meta.onclick = (e) => {
     const b = e.target.closest('button');
     if (!b) return;
+    if (b.dataset.openPolicy && onEditPolicy) return onEditPolicy();
     if (b.dataset.resource && current?.state === 'running')
       return workspace(b.dataset.resource, current);
     if (b.id === 'docker-pick') return showPicker(true);

@@ -634,6 +634,86 @@ main,
   background: var(--hover);
   color: var(--text);
 }
+#update-hint.ready {
+  background: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+  padding: 0 8px;
+}
+#update-hint.ready:hover {
+  background: color-mix(in srgb, var(--accent) 90%, var(--text));
+  color: var(--ink);
+}
+.ota-versions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ota-badge {
+  font: 12px var(--mono);
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--stroke);
+  color: var(--muted);
+}
+.ota-badge.new {
+  background: var(--soft);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.ota-arrow {
+  color: var(--muted);
+}
+.ota-notes {
+  border: 1px solid var(--stroke);
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow: auto;
+  color: var(--text);
+}
+.ota-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 0;
+}
+.ota-progress-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--stroke);
+  overflow: hidden;
+}
+.ota-progress-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s var(--ease);
+}
+.ota-progress-bar > i.indeterminate {
+  width: 40%;
+  animation: ota-pulse 1.2s ease-in-out infinite alternate;
+}
+@keyframes ota-pulse {
+  from {
+    transform: translateX(-10%);
+    opacity: 0.7;
+  }
+  to {
+    transform: translateX(160%);
+    opacity: 1;
+  }
+}
+.ota-skip {
+  margin-right: auto;
+}
 .tab {
   gap: 1px;
   background: var(--stroke);
@@ -669,7 +749,8 @@ main,
   background-color: var(--terminal, var(--bg));
 }
 .find,
-.reopen {
+.reopen,
+.retry-state {
   position: absolute;
   display: flex;
   align-items: center;
@@ -687,6 +768,15 @@ main,
 .reopen {
   top: auto;
   bottom: 22px;
+}
+.retry-state {
+  top: auto;
+  bottom: 66px;
+  max-width: calc(100% - 40px);
+  padding-left: 10px;
+}
+.retry-state > span {
+  font-size: 12px;
 }
 #drawer {
   width: clamp(315px, 29vw, 520px);
@@ -1095,16 +1185,6 @@ details p {
   line-height: 1.7;
   margin-bottom: 6px;
 }
-.suggestions {
-  position: fixed;
-  background: var(--lift);
-  box-shadow: 0 10px 35px #0006;
-  border: 1px solid var(--stroke);
-  z-index: 20;
-  border-radius: 10px;
-  padding: 5px;
-}
-.suggestions button:hover,
 .options button:hover {
   background: var(--hover);
 }
@@ -1174,38 +1254,53 @@ input[type='checkbox'] {
 }
 .suggestions {
   position: absolute;
+  z-index: 20;
+  background: var(--terminal);
+  color: var(--term-fg);
+  box-shadow: var(--elevation);
+  border: 1px solid color-mix(in srgb, var(--term-fg) 20%, var(--terminal));
+  border-radius: 10px;
   width: min(326px, calc(100% - 10px));
   padding: 4px;
   overflow: hidden;
 }
 .suggestions .matches {
   overflow: auto;
+  position: relative;
 }
 .suggestions button {
   display: flex;
   width: 100%;
-  padding: 0 7px;
+  padding: 3px 7px;
   gap: 8px;
   justify-content: start;
-  height: 30px;
+  min-height: 30px;
+  height: auto;
+  color: inherit;
   border-radius: 5px;
 }
+.suggestions button:hover {
+  background: color-mix(in srgb, var(--term-fg) 7%, transparent);
+}
 .suggestions code {
-  color: var(--text);
+  font: var(--term-font);
+  color: var(--term-fg);
   white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .suggestions button[aria-selected='true'] {
-  background: var(--soft);
-  color: var(--accent);
+  background: color-mix(in srgb, var(--term-cursor) 18%, var(--terminal));
+  color: var(--term-cursor);
 }
 .suggestions button small {
   margin-left: auto;
-  color: var(--subtle);
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--term-fg) 80%, var(--terminal));
 }
 .suggestions > small {
   display: block;
+  color: inherit;
   font-size: 11px;
   padding: 4px 8px 1px;
 }
@@ -1522,6 +1617,14 @@ input[type='checkbox'] {
 .side-device .icon svg {
   width: 15px;
 }
+.side-device .credential-needed {
+  flex: none;
+  color: var(--warm);
+  background: var(--warmbg);
+  padding: 3px 7px;
+  font-size: 11px;
+  white-space: nowrap;
+}
 .side-device [data-act='remove-device']:hover {
   color: var(--red);
   background: var(--dangerbg);
@@ -1600,6 +1703,7 @@ input[type='checkbox'] {
   gap: 22px;
   min-height: 35px;
   padding: 0 10px 0 17px;
+  background: var(--chrome);
   border-bottom: 1px solid var(--faint);
   font-size: 12px;
   color: var(--subtle);
@@ -1859,10 +1963,26 @@ input[type='checkbox'] {
     flex-wrap: wrap;
   }
 }
+#snippets textarea,
+#modal input[name='line'],
+.find input,
+#command-query {
+  font: var(--term-font);
+  color: var(--term-fg);
+  background: var(--terminal);
+  caret-color: var(--term-cursor);
+}
+:is(#snippets textarea, .find input, #command-query)::placeholder {
+  color: color-mix(in srgb, var(--term-fg) 70%, var(--terminal));
+}
+.pick-body.palette .searchbox {
+  background: var(--terminal);
+  color: var(--term-fg);
+  height: auto;
+  min-height: 40px;
+  padding-block: 4px;
+}
 #snippets textarea {
-  font:
-    14px/1.55 Consolas,
-    monospace;
   min-height: 135px;
 }
 .tab-btn:not(:hover, :focus-within) [data-act='rename-tab'],

@@ -6,8 +6,8 @@
 
 ## 开始使用
 
-- Windows x64 双击 Setup.exe 安装，安装程序自动读取上次安装目录。首次安装默认创建桌面图标、始终创建开始菜单入口，登录自启默认关闭。可在安装时分别勾选，升级时读取现有快捷方式和启动项。静默安装支持 `/DESKTOP=0|1`、`/AUTOSTART=0|1`。后台启动与启动 MCP 独立控制。点击安装会结束旧版并断开会话，升级前请先保存工作。运行 0.6.6 时，有文档修改或传输任务会阻止覆盖安装。绿色版请单独退出并解压更新。依赖系统 OpenSSH、WebView2 和 ConPTY。安装版沿用本机 SSH-AS 数据目录，卸载保留数据。Portable.zip 解压到可写目录，保留 WebView2Loader.dll 和 portable-data。绿色版与安装版数据独立，保存的凭据依赖原系统账号，不要分享用过的绿色版目录。
-- Ubuntu 22.04 x64 使用 `sudo apt install ./TernTTY-0.6.0-Linux-amd64.deb`。需要有图形桌面、Secret Service 和 polkit 身份验证代理。其他发行版未验证。
+- Windows x64 双击 Setup.exe 安装，安装程序自动读取上次安装目录。首次安装默认创建桌面图标、始终创建开始菜单入口，登录自启默认关闭。可在安装时分别勾选，升级时读取现有快捷方式和启动项。静默安装支持 `/DESKTOP=0|1`、`/AUTOSTART=0|1`。后台启动与启动 MCP 独立控制。点击安装会结束旧版并断开会话，升级前请先保存工作。运行 `$VERSION` 时，有文档修改或传输任务会阻止覆盖安装。绿色版请单独退出并解压更新。依赖系统 OpenSSH、WebView2 和 ConPTY。安装版沿用本机 SSH-AS 数据目录，卸载保留数据。Portable.zip 解压到可写目录，保留 WebView2Loader.dll 和 portable-data。绿色版与安装版数据独立，保存的凭据依赖原系统账号，不要分享用过的绿色版目录。
+- Ubuntu 22.04 x64 使用 `sudo apt install ./TernTTY-$VERSION-Linux-amd64.deb`。需要有图形桌面、Secret Service 和 polkit 身份验证代理。其他发行版未验证。
 - macOS 在对应平台构建 DMG 后，将 TernTTY.app 拖到应用程序。使用系统钥匙串。macOS 本机日志检测暂不可用。
 - 首次运行可选择主题、添加设备、进入本地终端或恢复备份。老用户在「设置 → 通用」重看引导。登录系统时后台启动和启动时启用 MCP 独立设置。后台启动不自动恢复 SSH 标签。MCP 接入页的开关只影响当前运行。
 
@@ -23,13 +23,15 @@
 - OneDrive 仅使用 [应用文件夹](https://learn.microsoft.com/en-us/graph/onedrive-sharepoint-appfolder)，Google Drive 使用 [应用数据目录](https://developers.google.com/workspace/drive/api/guides/appdata)。请始终使用相同应用 ID 和账号。可在界面指定桌面 OAuth 客户端，或构建时设置 TERN_MICROSOFT_CLIENT_ID、TERN_GOOGLE_CLIENT_ID 和 TERN_GOOGLE_CLIENT_SECRET。使用 [微软公共客户端](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow) 配置 localhost 重定向，Google 启用 Drive API 和 [桌面 OAuth 客户端](https://developers.google.com/identity/protocols/oauth2/native-app)。桌面包中的客户端信息可以被提取，切勿嵌入服务账号密钥或服务端私密凭据。
 - 默认不启用计划。可选每 1、6、12、24 或 168 小时一次，保存会替换当前计划。应用需运行，错过后下次运行补一次。明确勾选允许后，计划密码、目标和令牌由 Windows DPAPI 或系统钥匙串密钥保护，停用计划时移除。定时写入仓库每次复核私有状态。备份文件不自动删除，需自行管理空间和仓库历史。
 
+离线恢复前请完全退出 TernTTY，复制当前数据库及其 `-wal`、`-shm` sidecar 文件的整套副本。在隔离目录先校验并打开快照，恢复时不要将新主库与旧 WAL 混合。凭据仍依赖原系统账户，本机安全快照只用于同机回滚，不能作为跨机备份。
+
 ## 工作空间与日常操作
 
 - 按 Ctrl + Shift + P 搜索设备、已打开的标签和当前可用的操作。用方向键选择，回车执行，Esc 返回。最近用过的操作优先显示。首页的文件夹按钮可以直接打开工作空间列表。
 - 打开一组连接和分屏，再选「保存工作空间」。下次选择「打开工作空间」会连接引用的设备，复用匹配的标签，保留其他会话。保存内容包括标签顺序、标题、分屏方向、当前分屏、远程目录、Docker 标签名称和工具面板布局。删除工作空间不影响设备。缺失的设备会跳过。
 - 工作空间、容器星标、目录收藏和语言随手动与定时备份迁移。按设备合并收藏，工作空间同名冲突时可选择保留本地或覆盖。恢复后请手动打开工作空间。工作空间不保存密码、终端内容、日志、未保存的草稿、转发规则或本机目录。请勿在名称中写入敏感信息。
 - 在「设置 → 通用」开启网络重连后，已登录的 SSH 会话异常结束时依次等待 3、7、15 秒。可以取消倒计时或立即手动重连。正常退出、认证失败和主机指纹验证失败不触发连续重试。重连保留本地滚动记录，不会重放输入或重新打开隧道。
-- 远端已安装 tmux 时，可以从命令面板选择「用 tmux 另开 SSH 标签」。会附加到该账号的 terntty 会话或新建同名会话。同一账号多次附加会共享远程界面。应用不会自动安装软件。
+- 远端已安装 tmux 时，可以从命令面板选择「用 tmux 另开 SSH 标签」。每个 pane key 对应独立的 `terntty-<device>-<pane>` 会话，重连会回到原 pane，复制或分屏会生成新的 key。同一 pane 的重复附加才会共享远程界面。应用不会自动安装软件。
 - 在添加或编辑设备时标记开发、测试或生产。生产设备的粘贴内容包含换行时需要确认。分屏以接收输入的设备为准。环境标记不改变 SSH、MCP 或插件权限。
 - 标签右键可复制、固定、关闭其他未固定标签、向选中的多个 SSH 终端发送一行命令。涉及生产环境时会再次确认。右键选择「在独立窗口操作」或将标签拖出主窗口，可在独立窗口操作当前分屏。新窗口以最近最多 500 行纯文本初始化，随后共享会话，关闭独立窗口后原标签仍在。关闭原会话时独立窗口停止接收数据。
 - Ctrl 或 ⌘ 单击网址和 IPv4 地址可确认后在系统浏览器打开。单击 SSH 输出中的绝对文件路径可进入所在目录。设备高级设置可覆盖字号、配色、连接超时与保活间隔。
@@ -122,7 +124,7 @@
 
 ## 智能体接入
 
-在「设置 → MCP 接入」中开启本机服务，复制 stdio 或 HTTP 配置到自己的客户端。在首页设备行点击盾牌，单独设置访问上限、审批方式、允许的命令和文件根目录。未开放的设备不会出现在智能体列表中。人工终端与智能体工具分开，常用命令不会加入 MCP 允许清单。即使选择完全访问，设备权限、路径和命令模板仍然生效。
+在「设置 → MCP 接入」中开启本机服务，点击「复制令牌」即可粘贴到 TernDock，也可复制 stdio 或 HTTP 配置到客户端。「查看令牌」只临时显示 20 秒，切换窗口或离开页面会隐藏。重置令牌会使旧配置失效，需重新连接。在首页设备行点击盾牌，单独设置访问上限、审批方式、允许的命令和文件根目录。未开放的设备不会出现在智能体列表中。人工终端与智能体工具分开，常用命令不会加入 MCP 允许清单。即使选择完全访问，设备权限、路径和命令模板仍然生效。
 
 复制的配置含有访问令牌。不要提交令牌、SSH 配置、私钥、设备数据库、日志或带有真实设备信息的截图。常用命令以明文保存在本机，请勿在其中放置密码。原 SSH AS 版本的用户沿用本地 SSH-AS 数据目录与环境变量。
 
@@ -153,6 +155,8 @@ cargo build --release --locked
 
 客户端验证发行签名与目标文件 SHA-256。Windows 安装版下载后，确认安装会断开连接并重启，未保存的编辑会阻止升级。绿色版、macOS 和 Linux 将文件保存到下载目录，需手动安装。缺少签名清单时只提供发行页入口。
 
+MCP 模板只允许固定查询和设备 MCP 根目录下的受限文件操作。审批票据默认保留 90 秒，设置只接受 30 至 300 秒，队列最多 24 条。设备列表会显示环境和风险能力范围，托盘通知只打开审批页面，不代表批准。SSH 网络重连默认关闭，启用后最多在 3、7、15 秒后重试三次。
+
 ## 发行包构建
 
 在各平台执行 npm ci、npm run build 和 cargo build --release --locked，再运行对应脚本。Linux 构建需要 libwebkit2gtk-4.1-dev、libayatana-appindicator3-dev、libdbus-1-dev。Windows 需要 PowerShell 7 和 NSIS 3。macOS 需要 Xcode 命令行工具。
@@ -162,6 +166,7 @@ cargo build --release --locked
 - Linux 使用 `bash packaging/linux.sh` 生成 DEB。
 - macOS 使用 `bash packaging/macos.sh` 生成当前架构 DMG。缺少开发证书默认使用临时签名，公开发布前需配置 APPLE_SIGN_IDENTITY 和 APPLE_NOTARY_PROFILE 并完成公证。Windows 可在已配置证书和 signtool 的主机上显式设置 TERN_WINDOWS_CERT_SHA1 选择发布证书，脚本会签名并验证主程序和安装器。未配置时生成未签名的测试包。流水线可从同名变量读取这些选项，运行机需预先配置证书和公证配置。
 - .github/workflows/release.yml 可手工触发多平台构建，默认只产出构建附件。勾选 draft 后，仅 main 分支的全部安装包及校验通过才会生成草稿，核对后手动发布。不要把本地配置和签名私钥放进仓库。
+- 发布前运行 `node packaging/check-release.mjs` 校验 tauri、Cargo、NSIS、CHANGELOG 的版本一致性、MITNC-1.0 许可证、NOTICE 和源码清单。校验首段发行说明时使用 `node packaging/check-release.mjs --notes <文件>`，输出仅供 runner 使用，不会读取密钥。
 
 ### 发布 OTA
 

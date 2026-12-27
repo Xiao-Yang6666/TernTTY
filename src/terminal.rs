@@ -1,3 +1,4 @@
+pub use crate::ssh::TmuxSpec;
 use crate::{ssh, store::Device};
 use anyhow::{Result, ensure};
 use std::{
@@ -45,9 +46,11 @@ pub struct Session {
     console: Console,
     input: mpsc::Sender<Vec<u8>>,
     child: OwnedHandle,
+    guard: Option<ssh::PipeGuard>,
 }
 impl Drop for Session {
     fn drop(&mut self) {
+        self.guard.take();
         unsafe {
             TerminateProcess(self.child.as_raw_handle(), 0);
         }
@@ -151,11 +154,11 @@ pub fn start(
     wsl: bool,
     prompt: &str,
     [cols, rows]: [u16; 2],
-    tmux: bool,
+    tmux: impl Into<TmuxSpec>,
     output: Channel<Response>,
     done: impl FnOnce(i32) + Send + 'static,
 ) -> Result<Session> {
-    let cmd = if let Some((dev, secret)) = &device {
+    let cmd: ssh::PreparedCommand = if let Some((dev, secret)) = &device {
         ssh::interactive(dev, secret, tmux)?
     } else if wsl {
         let path = ssh::executable()
@@ -165,7 +168,7 @@ pub fn start(
             .unwrap()
             .join("wsl.exe");
         ensure!(path.is_file(), "本机没有安装 WSL");
-        Command::new(path)
+        Command::new(path).into()
     } else {
         let mut cmd = Command::new(
             ssh::executable()
@@ -189,18 +192,19 @@ pub fn start(
         if let Some(body) = body {
             cmd.args(["-NoExit", "-Command", body]);
         }
-        cmd
+        cmd.into()
     };
     start_command(device, cmd, [cols, rows], output, done)
 }
 
 pub fn start_command(
     device: Option<(Device, String)>,
-    cmd: Command,
+    cmd: impl Into<ssh::PreparedCommand>,
     [cols, rows]: [u16; 2],
     output: Channel<Response>,
     done: impl FnOnce(i32) + Send + 'static,
 ) -> Result<Session> {
+    let (cmd, guard) = cmd.into().into_parts();
     let (input, mut writer) = pipe()?;
     let (mut reader, output_pipe) = pipe()?;
     let mut handle = 0;
@@ -220,7 +224,13 @@ pub fn start_command(
     drop(input);
     drop(output_pipe);
     let child = launch(cmd, handle)?;
-    let monitor = child.try_clone()?;
+    let monitor = match child.try_clone() {
+        Ok(monitor) => monitor,
+        Err(error) => {
+            unsafe { TerminateProcess(child.as_raw_handle(), 0) };
+            return Err(error.into());
+        }
+    };
     let (tx, rx) = mpsc::channel::<Vec<u8>>();
     std::thread::spawn(move || {
         while let Ok(bytes) = rx.recv() {
@@ -255,5 +265,29 @@ pub fn start_command(
         console,
         input: tx,
         child,
+        guard,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_command_exits_through_the_terminal_callback() -> Result<()> {
+        let (send, receive) = mpsc::channel();
+        let mut command = Command::new(std::env::current_exe()?);
+        command.arg("--list");
+        let _session = start_command(
+            None,
+            command,
+            [80, 24],
+            Channel::new(|_| Ok(())),
+            move |code| {
+                let _ = send.send(code);
+            },
+        )?;
+        assert_eq!(receive.recv_timeout(std::time::Duration::from_secs(10))?, 0);
+        Ok(())
+    }
 }

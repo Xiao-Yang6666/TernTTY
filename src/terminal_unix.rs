@@ -1,3 +1,4 @@
+pub use crate::ssh::TmuxSpec;
 use crate::{ssh, store::Device, workspace::Workspace};
 use anyhow::{Result, ensure};
 use std::{
@@ -18,6 +19,7 @@ pub struct Session {
     master: File,
     input: mpsc::Sender<Vec<u8>>,
     pid: i32,
+    guard: Option<ssh::PipeGuard>,
 }
 fn size(cols: u16, rows: u16) -> libc::winsize {
     libc::winsize {
@@ -42,6 +44,7 @@ impl Session {
 }
 impl Drop for Session {
     fn drop(&mut self) {
+        self.guard.take();
         unsafe {
             libc::kill(-self.pid, libc::SIGHUP);
         }
@@ -52,7 +55,7 @@ pub fn start(
     wsl: bool,
     _prompt: &str,
     [cols, rows]: [u16; 2],
-    tmux: bool,
+    tmux: impl Into<TmuxSpec>,
     output: Channel<Response>,
     done: impl FnOnce(i32) + Send + 'static,
 ) -> Result<Session> {
@@ -65,18 +68,19 @@ pub fn start(
         if let Some(home) = dirs::home_dir() {
             c.current_dir(home);
         }
-        c
+        c.into()
     };
     start_command(device, cmd, [cols, rows], output, done)
 }
 
 pub fn start_command(
     device: Option<(Device, String)>,
-    mut cmd: Command,
+    cmd: impl Into<ssh::PreparedCommand>,
     [cols, rows]: [u16; 2],
     output: Channel<Response>,
     done: impl FnOnce(i32) + Send + 'static,
 ) -> Result<Session> {
+    let (mut cmd, guard) = cmd.into().into_parts();
     let (mut m, mut s) = (-1, -1);
     let (master, slave) = unsafe {
         if libc::openpty(
@@ -141,5 +145,29 @@ pub fn start_command(
         master,
         input: tx,
         pid,
+        guard,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_command_exits_through_the_terminal_callback() -> Result<()> {
+        let (send, receive) = mpsc::channel();
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "exit 0"]);
+        let _session = start_command(
+            None,
+            command,
+            [80, 24],
+            Channel::new(|_| Ok(())),
+            move |code| {
+                let _ = send.send(code);
+            },
+        )?;
+        assert_eq!(receive.recv_timeout(std::time::Duration::from_secs(10))?, 0);
+        Ok(())
+    }
 }

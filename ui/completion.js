@@ -115,19 +115,12 @@ export function attachCompletion(pane, send) {
     const screen = $('.xterm-screen', el).getBoundingClientRect();
     const rect = el.getBoundingClientRect();
     const buffer = term.buffer.active;
-    const x = screen.x - rect.x + (buffer.cursorX * screen.width) / term.cols;
-    const y = screen.y - rect.y + (buffer.cursorY * screen.height) / term.rows;
-    const below = y + screen.height / term.rows + 5;
-    const room = Math.max(y, rect.height - below) - 6;
-    if (room < 57) {
-      hide();
-      return;
-    }
-    const count = Math.max(1, Math.min(5, Math.floor((room - 34) / 30)));
+    const scale = rect.width / el.offsetWidth;
+    const x = (screen.x - rect.x + (buffer.cursorX * screen.width) / term.cols) / scale;
+    const y = (screen.y - rect.y + (buffer.cursorY * screen.height) / term.rows) / scale;
+    const below = y + screen.height / scale / term.rows + 5;
     list.innerHTML =
-      '<div class="matches" style="max-height:' +
-      count * 30 +
-      'px">' +
+      '<div class="matches">' +
       choices
         .map(
           ([command, label], i) =>
@@ -135,20 +128,28 @@ export function attachCompletion(pane, send) {
         )
         .join('') +
       '</div><small>↑ ↓ 选择　Tab 补全　Esc 关闭</small>';
-    list.style.left = Math.max(4, Math.min(x, rect.width - list.offsetWidth - 6)) + 'px';
+    const rows = $('.matches', list);
+    const rowHeight = rows.firstElementChild.offsetHeight;
+    const room = Math.max(y, el.clientHeight - below) - 6 - (list.offsetHeight - rows.offsetHeight);
+    const count = Math.min(5, Math.floor(room / rowHeight));
+    if (count < 1) return hide();
+    rows.style.maxHeight = count * rowHeight + 'px';
+    list.style.left = Math.max(4, Math.min(x, el.clientWidth - list.offsetWidth - 6)) + 'px';
     list.style.top =
-      (rect.height - below >= list.offsetHeight ? below : Math.max(2, y - list.offsetHeight - 4)) +
-      'px';
+      (el.clientHeight - below >= list.offsetHeight
+        ? below
+        : Math.max(2, y - list.offsetHeight - 4)) + 'px';
     highlight();
   }
   function highlight() {
     const rows = $('.matches', list);
     for (const [i, item] of [...rows.children].entries())
       item.setAttribute('aria-selected', i === index);
-    const top = index * 30;
+    const item = rows.children[index];
+    const top = item.offsetTop;
     if (top < rows.scrollTop) rows.scrollTop = top;
-    if (top + 30 > rows.scrollTop + rows.clientHeight)
-      rows.scrollTop = top + 30 - rows.clientHeight;
+    if (top + item.offsetHeight > rows.scrollTop + rows.clientHeight)
+      rows.scrollTop = top + item.offsetHeight - rows.clientHeight;
   }
   function accept() {
     const line = currentLine();

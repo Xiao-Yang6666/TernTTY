@@ -1,6 +1,6 @@
 //! Restricted host adapter. No shell strings or target IDs from Wasm.
 use crate::docker_logs::{Mode, Query};
-use crate::{Device, providers, ssh, store::Access};
+use crate::{Device, providers, ssh, store::UiAccess};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -42,15 +42,15 @@ impl Operation {
             _ => None,
         }
     }
-    pub fn check(&self, access: &Access) -> Result<()> {
+    pub fn check(&self, ui_access: &UiAccess) -> Result<()> {
         if let Self::Analyze { mode, query } = self {
             ensure!(valid_id(&query.container), "容器 ID 无效");
             return query.check(*mode);
         }
         if self.write().is_some() {
             ensure!(
-                matches!(access, Access::Write | Access::All),
-                "设备未开放读写权限"
+                matches!(ui_access, UiAccess::Write | UiAccess::All),
+                "设备页面手动权限为只读，未开放容器启停"
             );
         }
         self.command()?;
@@ -168,18 +168,15 @@ mod tests {
     fn scoped_commands() {
         let id = "b".repeat(64);
         let op = Operation::Restart { id: id.clone() };
-        for access in [Access::Read, Access::Off] {
-            assert!(op.check(&access).is_err())
-        }
-        for access in [Access::Write, Access::All] {
-            assert!(op.check(&access).is_ok())
-        }
+        assert!(op.check(&UiAccess::Read).is_err());
+        assert!(op.check(&UiAccess::Write).is_ok());
+        assert!(op.check(&UiAccess::All).is_ok());
         assert!(
             Operation::Logs {
                 id: id.clone(),
                 tail: 200
             }
-            .check(&Access::Read)
+            .check(&UiAccess::Read)
             .is_ok()
         );
         assert!(
@@ -187,14 +184,14 @@ mod tests {
                 id: id.clone(),
                 tail: 0
             }
-            .check(&Access::Read)
+            .check(&UiAccess::Read)
             .is_err()
         );
         assert!(
             Operation::Stop {
                 id: format!("{id};id")
             }
-            .check(&Access::All)
+            .check(&UiAccess::All)
             .is_err()
         );
         assert!(serde_json::from_value::<Operation>(json!({"op":"exec","id":id})).is_err());
@@ -215,7 +212,7 @@ mod tests {
             "2%"
         );
         assert!(stats("bad input").is_err());
-        assert!(Operation::Stats.check(&Access::Read).is_ok());
+        assert!(Operation::Stats.check(&UiAccess::Read).is_ok());
         assert!(containers("noise").is_err());
     }
 }

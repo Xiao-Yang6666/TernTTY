@@ -27,7 +27,7 @@ for (const target of [
 const notes = readFileSync('CHANGELOG.md', 'utf8')
   .split(/\r?\n## /)[0]
   .trim()
-  .slice(0, 600);
+  .slice(0, 4000);
 const payload = JSON.stringify({ version, files, notes });
 const message = Buffer.from('TernTTY desktop update v1\n' + payload);
 const pub = createPublicKey({

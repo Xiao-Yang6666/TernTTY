@@ -291,7 +291,7 @@ export async function openFiles(
     ctx.list = chunks.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
     ctx.snapshot = { path: ctx.path, list: ctx.list, saved: performance.now() };
     if (dev.resource) {
-      ctx.readonly = dev.access === 'read' || result.readonly;
+      ctx.readonly = (dev.ui_access || 'write') === 'read' || result.readonly;
       $('.files-area').classList.toggle('readonly', !!ctx.readonly);
       $('.resource-bar small').textContent =
         (result.storage === 'layer'

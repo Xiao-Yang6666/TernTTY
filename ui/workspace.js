@@ -20,6 +20,7 @@ import { applyDock } from './commands.js';
 import { dockerPanel } from './docker.js';
 import { save } from './appearance.js';
 import { openFiles } from './files.js';
+import { editPolicy } from './security.js';
 
 export const sameTarget = (a, b) =>
   a &&
@@ -194,13 +195,15 @@ export function showDocker(tool, p) {
   app.drawer = 'docker';
   app.dockerTool = tool.id;
   panel('Docker', '');
+  const currentDev = device(p.dev.id);
+  const uiAccess = currentDev.ui_access || 'write';
   const previous = p.docker;
   if (
     !previous ||
     previous.tool !== tool.id ||
     previous.revision !== tool.revision ||
     previous.id !== p.id ||
-    previous.access !== device(p.dev.id).access
+    previous.uiAccess !== uiAccess
   ) {
     const root = document.createElement('div');
     p.docker = {
@@ -208,7 +211,7 @@ export function showDocker(tool, p) {
       tool: tool.id,
       revision: tool.revision,
       id: p.id,
-      access: device(p.dev.id).access,
+      uiAccess,
     };
     const dirs = new Map(),
       parent = p.id;
@@ -235,7 +238,7 @@ export function showDocker(tool, p) {
         if (!dirs.has(c.id))
           dirs.set(c.id, {
             ...p.dev,
-            access: device(p.dev.id).access,
+            ui_access: device(p.dev.id)?.ui_access || 'write',
             id: [parent, tool.id, tool.revision, c.id].join(':'),
             name,
             hostDevice: p.dev,
@@ -254,7 +257,11 @@ export function showDocker(tool, p) {
       saveStars: (items) =>
         run(() => save({ 'docker-stars': { ...app.prefs['docker-stars'], [p.dev.id]: items } })),
       restore: p.restoreDocker,
-      access: device(p.dev.id).access,
+      uiAccess,
+      onEditPolicy: () => {
+        const d = device(p.dev.id);
+        if (d) editPolicy(d);
+      },
     });
   }
   p.restoreDocker = null;
@@ -273,7 +280,7 @@ export function forgetDocker() {
           t.enabled &&
           t.revision === p.docker.revision &&
           t.scopes.includes(p.dev.id) &&
-          device(p.dev.id)?.access === p.docker.access &&
+          (device(p.dev.id)?.ui_access || 'write') === p.docker.uiAccess &&
           sameTarget(p.dev, device(p.dev.id)),
       )
     ) {

@@ -188,6 +188,7 @@ export const device = (id) => app.devices.find((dev) => dev.id === id);
 export const address = (dev) =>
   (dev.user ? dev.user + '@' : '') + dev.host + (dev.port ? ':' + dev.port : '');
 export const access = { off: '未开放', read: '只读', write: '读写', all: '全部' };
+export const uiAccess = { read: '只读', write: '读写', all: '全部' };
 export const modes = { auto: '帮我审批', ask: '逐次确认', full: '完全访问' };
 export const bytes = (n) =>
   n < 1024
@@ -210,7 +211,34 @@ export function toast(text, failed = false) {
   timer = setTimeout(() => (el.hidden = true), failed ? 6500 : 2900);
 }
 export const fail = (err) => toast(err?.message || err, true);
+const reportedRejections = new WeakSet();
+let lastUnhandled = -Infinity;
+window.addEventListener('unhandledrejection', (event) => {
+  event.preventDefault();
+  const reason = event.reason;
+  if ((reason && typeof reason === 'object') || typeof reason === 'function') {
+    if (reportedRejections.has(reason)) return;
+    reportedRejections.add(reason);
+  }
+  const now = performance.now();
+  if (now - lastUnhandled < 3000) return;
+  lastUnhandled = now;
+  fail(t('操作意外失败，请重试'));
+});
+export async function copyText(text, okMsg = '') {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    fail(t('无法访问剪贴板，请检查剪贴板权限'));
+    return false;
+  }
+  if (okMsg) toast(t(okMsg));
+  return true;
+}
 export const modal = $('#modal');
+modal?.addEventListener('close', () => {
+  if (!modal.open) for (const input of $$('input[type=password]', modal)) input.value = '';
+});
 export function dialog(title, body, confirm, submit, wide = false) {
   modal.className = wide ? 'wide' : '';
   modal.innerHTML = `<form><div class="heading"><h2>${esc(t(title))}</h2>${btn('cancel', 'X', '关闭')}</div>
@@ -218,11 +246,13 @@ export function dialog(title, body, confirm, submit, wide = false) {
     <div class="actions">${btn('cancel', null, '取消', '取消')}<button class="btn primary" type="submit">${esc(t(confirm))}</button></div></form>`;
   $('form', modal).onsubmit = async (e) => {
     e.preventDefault();
-    const submitButton = $('[type=submit]', modal);
+    if (!e.currentTarget.isConnected || !modal.open) return;
+    const submitButton = $('[type=submit]', e.currentTarget);
+    if (submitButton.disabled) return;
     submitButton.disabled = true;
     try {
-      await submit(new FormData(e.target));
-      if (e.target.isConnected) modal.close();
+      const done = await submit(new FormData(e.target));
+      if (done !== false && e.target.isConnected) modal.close();
     } catch (err) {
       if (!e.target.isConnected) return;
       let alert = $('.form-error', modal);

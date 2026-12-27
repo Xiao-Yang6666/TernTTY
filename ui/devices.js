@@ -23,10 +23,11 @@ import { reload } from './app.js';
 import { newTab, panes } from './sessions.js';
 import { editPolicy } from './security.js';
 import { forgetFiles } from './files.js';
+import { pendingCredentials } from './backup.js';
 
 const folder = (id) => app.folders.find((group) => group.id === id);
 const children = (parent) => app.folders.filter((group) => group.parent === parent);
-const labelFor = (id) => folder(id)?.name || '未分组';
+export const labelFor = (id) => folder(id)?.name || '未分组';
 const authLabels = {
   password: '账号密码',
   key: '私钥文件',
@@ -65,10 +66,15 @@ function editGroup(parent = '', original = null) {
       choices(parent, original?.id || ''),
     '保存',
     async (form) => {
+      const destination = form.get('group');
+      if ((original && !folder(original.id)) || (destination && !folder(destination))) {
+        await reload();
+        throw Error('设备组已不存在，请重新选择');
+      }
       const group = await call('save_group', {
         id: original?.id || '',
         name: form.get('name'),
-        parent: form.get('group'),
+        parent: destination,
       });
       reveal(group.parent);
       await reload();
@@ -164,6 +170,7 @@ export function addDevice(group = '', manual = false, preset = null) {
       const password = form.has('forget') ? '' : form.get(credential) || null;
       const saved = await call('save', { device: data, password });
       if (existing) {
+        if (password || !saved.saved || dev.auth !== saved.auth) pendingCredentials.delete(dev.id);
         closePanel();
         forgetFiles(dev);
       }
@@ -296,13 +303,15 @@ export function tree() {
   };
   function entry(dev, depth = 0, at = 0) {
     const live = sessionIds.has(dev.id);
+    const needsCredential = (dev.auth === 'password' && !dev.saved) || pendingCredentials.has(dev.id);
     return `<div class="side-device" data-id="${dev.id}" style="--depth:${depth}" draggable="true">
       <button data-act="connect" title="${esc(address(dev))}"><i class="device-mark ${live ? 'connected' : ''}">${icon('Server', 16)}</i><span>${esc(dev.name)}</span>${environmentBadge(dev)}
       <small>${esc(address(dev) === dev.name ? 'SSH' : address(dev))}</small></button>
       <small class="last">${live ? '返回会话' : at ? when(at) : ''}</small>
+      ${needsCredential ? btn('edit', null, '编辑设备并补录密码', '待补密码', 'credential-needed') : ''}
       <div class="row-actions">
         ${btn('duplicate', 'CirclePlus', '另开 SSH 标签')}
-        ${btn('policy', 'ShieldCheck', '智能体权限')}
+        ${btn('policy', 'ShieldCheck', '设备权限')}
         ${btn('move', 'FolderInput', '移动到设备组')}
         ${btn('edit', 'Pencil', '编辑设备')}
         ${btn('remove-device', 'Trash2', '移除设备')}</div>
@@ -392,11 +401,19 @@ async function move(dev, dest) {
 export async function deviceAction(action, target, dev) {
   const id = target.closest('[data-folder]')?.dataset.folder || '';
   const group = folder(id);
+  if ((action === 'edit-group' || action === 'remove-group' || action === 'subgroup') && !group) {
+    await reload();
+    return toast('设备组已不存在，列表已刷新');
+  }
   switch (action) {
     case 'add':
       addDevice(id);
       break;
     case 'edit':
+      if (!dev) {
+        await reload();
+        return toast('设备已不存在，列表已刷新');
+      }
       addDevice(dev.group, false, dev);
       break;
     case 'policy':
@@ -447,6 +464,11 @@ export async function deviceAction(action, target, dev) {
           (group.parent ? '“' + labelFor(group.parent) + '”' : '顶层') +
           '。',
         async () => {
+          if (!folder(id)) {
+            await reload();
+            toast('设备组已不存在，列表已刷新');
+            return;
+          }
           const parent = await call('remove_group', { id });
           reveal(parent);
           await reload();

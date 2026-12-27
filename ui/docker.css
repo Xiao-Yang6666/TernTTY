@@ -257,6 +257,14 @@
   padding: 2px 6px;
   background: var(--faint);
   border-radius: 5px;
+  color: var(--muted);
+}
+button.read-badge {
+  cursor: pointer;
+}
+button.read-badge:hover {
+  background: var(--hover);
+  color: var(--text);
 }
 #docker-info {
   font-size: 12px;
