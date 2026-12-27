@@ -34,7 +34,7 @@ try {
       port: 22,
       auth: 'key',
       access: 'read',
-      ui_access: 'write',
+      ui_access: 'read',
       mode: 'ask',
       group: '',
       environment: 'prod',
@@ -1214,15 +1214,20 @@ try {
   assert.equal(await page.isVisible('.retry-state'), false);
   await click('[data-act=reconnect]');
   await page.locator('#readings').getByText('12%').waitFor();
-  await page.evaluate(() => {
+  const atlasOpenCount = await page.evaluate(() => {
     window.authFailure = true;
+    const count = window.openings.filter(({ id }) => id === 'demo').length;
     window.events['session-end']({ payload: { id: 'session-demo', code: 255 } });
+    return count;
   });
-  await page.waitForFunction(() => window.openings.length >= 6);
-  await page
-    .locator('.reopen:not([hidden]) .retry-state[hidden]')
-    .first()
-    .waitFor({ state: 'attached' });
+  const authReason = page.locator('.reopen .reason').filter({ hasText: '已停止重试' });
+  await authReason.waitFor();
+  const failedPane = page.locator('.pane').filter({ has: authReason });
+  assert.equal(await failedPane.locator('.retry-state').isHidden(), true);
+  assert.equal(
+    await page.evaluate(() => window.openings.filter(({ id }) => id === 'demo').length),
+    atlasOpenCount + 1,
+  );
   assert.deepEqual(errors, []);
   console.log('Workspace, Docker, SFTP, launch picker passed');
 } finally {

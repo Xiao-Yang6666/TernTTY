@@ -279,7 +279,7 @@ fn confirm_host_prompt(prompt: &str) {
             "--no-markup",
             "--title=TernTTY",
             "--text",
-            &prompt,
+            prompt,
         ])
         .status()
         .is_ok_and(|s| s.success())
@@ -291,7 +291,7 @@ fn confirm_host_prompt(prompt: &str) {
         .args([
             "-e", "on run argv",
             "-e", r#"display dialog (item 1 of argv) buttons {"Cancel","OK"} default button "Cancel" cancel button "Cancel""#,
-            "-e", "end run", "--", &prompt,
+            "-e", "end run", "--", prompt,
         ])
         .stdout(Stdio::null())
         .status()
@@ -442,11 +442,14 @@ fn shell_quote(value: &str) -> String {
 // is closed and any second read fails.
 mod secret_pipe {
     use super::{Arc, AtomicBool, Ordering, PipeGuard, PipeState};
+    #[cfg(windows)]
+    use std::io;
+    #[cfg(any(windows, test))]
+    use std::time::Instant;
     use std::{
         collections::HashSet,
-        io,
         sync::{Mutex, OnceLock},
-        time::{Duration, Instant},
+        time::Duration,
     };
     use zeroize::Zeroizing;
 

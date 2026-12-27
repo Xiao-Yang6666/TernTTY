@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod appearance;
+#[cfg(windows)]
 mod approval_notify;
 mod backup;
 mod docker;
@@ -899,6 +900,7 @@ fn run() -> Result<()> {
                     }
                 })
                 .build(app)?;
+            #[cfg(windows)]
             app.manage(approval_notify::ApprovalNotifier::start(
                 app.handle().clone(),
             ));
@@ -913,10 +915,10 @@ fn run() -> Result<()> {
                 loop {
                     tokio::time::sleep(Duration::from_millis(700)).await;
                     #[cfg(unix)]
-                    if let Some(dir) = dirs::data_local_dir() {
-                        if std::fs::remove_file(dir.join("SSH-AS/show.request")).is_ok() {
-                            show(&handle)
-                        }
+                    if let Some(dir) = dirs::data_local_dir()
+                        && std::fs::remove_file(dir.join("SSH-AS/show.request")).is_ok()
+                    {
+                        show(&handle)
                     }
                     let ids = {
                         let app = poll_hub.lock().unwrap();
@@ -954,6 +956,7 @@ fn run() -> Result<()> {
                         pending.clone()
                     }));
                     let _ = handle.emit("queue-updated", count);
+                    #[cfg(windows)]
                     handle
                         .state::<approval_notify::ApprovalNotifier>()
                         .update(ids);

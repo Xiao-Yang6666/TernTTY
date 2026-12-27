@@ -20,19 +20,7 @@ impl ApprovalNotifier {
         let (sender, receiver) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("terntty-approval-notify".into())
-            .spawn(move || {
-                #[cfg(windows)]
-                windows_loop(app, receiver);
-                #[cfg(not(windows))]
-                {
-                    let _ = app;
-                    while let Ok(message) = receiver.recv() {
-                        if matches!(message, Message::Stop) {
-                            break;
-                        }
-                    }
-                }
-            })
+            .spawn(move || windows_loop(app, receiver))
             .ok();
         Self { sender, thread }
     }
@@ -54,7 +42,6 @@ impl Drop for ApprovalNotifier {
     }
 }
 
-#[cfg(windows)]
 fn windows_loop(app: tauri::AppHandle, receiver: mpsc::Receiver<Message>) {
     use std::mem::size_of;
     use windows_sys::Win32::UI::{
@@ -100,7 +87,6 @@ fn windows_loop(app: tauri::AppHandle, receiver: mpsc::Receiver<Message>) {
     }
 }
 
-#[cfg(windows)]
 #[allow(dead_code)]
 fn handle_balloon_click(app: &tauri::AppHandle, event: u32) {
     use windows_sys::Win32::UI::Shell::NIN_BALLOONUSERCLICK;
