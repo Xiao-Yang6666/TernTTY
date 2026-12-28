@@ -82,13 +82,18 @@ pub fn start_command(
 ) -> Result<Session> {
     let (mut cmd, guard) = cmd.into().into_parts();
     let (mut m, mut s) = (-1, -1);
+    // Linux declares the initial window size const; macOS takes a mutable pointer.
+    #[cfg(target_os = "linux")]
+    let winsize = &size(cols, rows);
+    #[cfg(target_os = "macos")]
+    let winsize = &mut size(cols, rows);
     let (master, slave) = unsafe {
         if libc::openpty(
             &mut m,
             &mut s,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
-            &mut size(cols, rows),
+            winsize,
         ) < 0
         {
             return Err(std::io::Error::last_os_error().into());

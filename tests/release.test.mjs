@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { checkRelease, firstNotes } from '../packaging/check-release.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const releaseVersion = JSON.parse(readFileSync(join(root, 'tauri.conf.json'), 'utf8')).version;
 
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'terntty-release-'));
@@ -24,7 +25,7 @@ function fixture() {
 }
 
 test('release metadata in the repository is consistent', () => {
-  assert.equal(checkRelease(root).version, '0.6.6');
+  assert.equal(checkRelease(root).version, releaseVersion);
 });
 
 test('firstNotes accepts CRLF and keeps subheadings and body', () => {
@@ -42,7 +43,7 @@ test('version mismatches fail the release gate', () => {
   try {
     const file = join(dir, 'tauri.conf.json');
     const config = JSON.parse(readFileSync(file, 'utf8'));
-    config.version = '0.6.7';
+    config.version = config.version === '1.0.0' ? '2.0.0' : '1.0.0';
     writeFileSync(file, JSON.stringify(config));
     assert.throws(() => checkRelease(dir), /version mismatch/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -67,6 +68,6 @@ test('backup crate version remains independent of release version', () => {
   try {
     const file = join(dir, 'crates/backup/Cargo.toml');
     writeFileSync(file, readFileSync(file, 'utf8').replace('version="1.0.0"', 'version="9.9.9"'));
-    assert.equal(checkRelease(dir).version, '0.6.6');
+    assert.equal(checkRelease(dir).version, releaseVersion);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

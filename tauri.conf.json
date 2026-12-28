@@ -1,6 +1,6 @@
 {
   "productName": "TernTTY",
-  "version": "0.6.6",
+  "version": "0.6.7",
   "identifier": "app.ssh-as.desktop",
   "build": {
     "frontendDist": "dist"

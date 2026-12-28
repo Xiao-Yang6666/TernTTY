@@ -442,14 +442,11 @@ fn shell_quote(value: &str) -> String {
 // is closed and any second read fails.
 mod secret_pipe {
     use super::{Arc, AtomicBool, Ordering, PipeGuard, PipeState};
-    #[cfg(windows)]
-    use std::io;
-    #[cfg(any(windows, test))]
-    use std::time::Instant;
     use std::{
         collections::HashSet,
+        io,
         sync::{Mutex, OnceLock},
-        time::Duration,
+        time::{Duration, Instant},
     };
     use zeroize::Zeroizing;
 
@@ -509,7 +506,6 @@ mod secret_pipe {
             self.cancelled.load(Ordering::Acquire)
         }
 
-        #[cfg(windows)]
         fn check_deadline(&self, deadline: Instant) -> io::Result<()> {
             if self.cancelled() {
                 return Err(io::Error::new(io::ErrorKind::Interrupted, "askpass 已取消"));
@@ -1073,6 +1069,7 @@ mod secret_pipe {
         use zeroize::Zeroizing;
 
         pub const ENDPOINT_ENV: &str = "SSH_ASKPASS_SOCK";
+        const SOCKET_RETRY_INTERVAL: Duration = Duration::from_millis(25);
 
         struct SocketPath {
             dir: PathBuf,
@@ -1126,20 +1123,40 @@ mod secret_pipe {
             let deadline = Instant::now() + CHANNEL_TTL;
             while Instant::now() < deadline && !state.cancelled() {
                 match listener.accept() {
-                    Ok((mut stream, _)) => {
+                    Ok((stream, _)) => {
                         if !same_user(peer_uid(&stream), unsafe { libc::geteuid() }) {
                             continue;
                         }
-                        if state.cancelled() {
-                            break;
-                        }
-                        stream.set_nonblocking(false)?;
-                        stream.set_write_timeout(Some(IO_TIMEOUT))?;
-                        stream.write_all(data)?;
+                        let write_deadline = deadline.min(Instant::now() + IO_TIMEOUT);
+                        write_payload(&stream, state, data, write_deadline)?;
                         return stream.shutdown(std::net::Shutdown::Write);
                     }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(25));
+                        thread::sleep(SOCKET_RETRY_INTERVAL);
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(())
+        }
+
+        fn write_payload(
+            mut stream: &UnixStream,
+            state: &PipeState,
+            mut data: &[u8],
+            deadline: Instant,
+        ) -> io::Result<()> {
+            // Enforce one deadline across all writes, including on macOS with a stalled reader.
+            stream.set_nonblocking(true)?;
+            while !data.is_empty() {
+                state.check_deadline(deadline)?;
+                match stream.write(data) {
+                    Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                    Ok(written) => data = &data[written..],
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        let remaining = deadline.saturating_duration_since(Instant::now());
+                        thread::sleep(remaining.min(SOCKET_RETRY_INTERVAL));
                     }
                     Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                     Err(error) => return Err(error),
@@ -1210,6 +1227,36 @@ mod secret_pipe {
             assert!(same_user(peer_uid(&b), uid));
             assert!(!same_user(Ok(uid.wrapping_add(1)), uid));
             assert!(!same_user(Err(io::ErrorKind::PermissionDenied.into()), uid));
+            Ok(())
+        }
+
+        #[cfg(test)]
+        #[test]
+        fn unix_socket_write_checks_deadline_without_a_reader() -> anyhow::Result<()> {
+            let (server, _idle_client) = UnixStream::pair()?;
+            let buffer_size: libc::c_int = 1024;
+            if unsafe {
+                libc::setsockopt(
+                    server.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_SNDBUF,
+                    std::ptr::from_ref(&buffer_size).cast(),
+                    std::mem::size_of_val(&buffer_size) as libc::socklen_t,
+                )
+            } != 0
+            {
+                return Err(io::Error::last_os_error().into());
+            }
+            let (registration, guard) = Registration::new("bounded-write-test".into())?;
+            let data = vec![b'x'; MAX_PAYLOAD];
+            let deadline = Instant::now() + Duration::from_millis(100);
+            let error = write_payload(&server, &registration.0, &data, deadline).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+
+            drop(guard);
+            let deadline = Instant::now() + IO_TIMEOUT;
+            let error = write_payload(&server, &registration.0, &data, deadline).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::Interrupted);
             Ok(())
         }
 
