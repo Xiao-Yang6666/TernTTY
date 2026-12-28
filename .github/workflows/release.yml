@@ -55,9 +55,13 @@ jobs:
         run: |
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --release --locked -- -D warnings
-          cargo test --locked --release -p tern-backup
-          cargo test --locked --release -p terntty
-      - name: Linux Docker and isolated session checks
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            bash packaging/test-linux.sh --release --workspace
+          else
+            cargo test --locked --release -p tern-backup
+            cargo test --locked --release -p terntty
+          fi
+      - name: Linux Docker checks
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -65,7 +69,6 @@ jobs:
           docker pull alpine:3.23
           python3 -B tests/docker_logs.py
           python3 -B tests/docker_files.py
-          dbus-run-session -- bash -c 'export HOME="$RUNNER_TEMP/test-home"; export XDG_RUNTIME_DIR="$RUNNER_TEMP/test-runtime"; mkdir -p "$HOME" "$XDG_RUNTIME_DIR"; cargo test --locked --release --workspace'
       - name: Build desktop executable
         if: matrix.os != 'macos-15' || inputs.cross_arm64 == false
         shell: bash

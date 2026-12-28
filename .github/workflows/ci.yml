@@ -51,9 +51,7 @@ jobs:
       - name: Rust tests in isolated Linux session
         if: runner.os == 'Linux'
         shell: bash
-        run: |
-          test -n "$(command -v dbus-run-session)"
-          dbus-run-session -- bash -c 'export HOME="$RUNNER_TEMP/test-home"; export XDG_RUNTIME_DIR="$RUNNER_TEMP/test-runtime"; mkdir -p "$HOME" "$XDG_RUNTIME_DIR"; cargo test --locked --workspace'
+        run: bash packaging/test-linux.sh --workspace
       - name: Rust tests
         if: runner.os != 'Linux'
         shell: bash
