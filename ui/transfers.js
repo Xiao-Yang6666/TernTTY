@@ -1,5 +1,5 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
-import { $, app, device, esc, bytes, icon, run, toast, confirmAction } from './common.js';
+import { $, app, device, esc, safeEndpoint, safeNotice, bytes, icon, run, toast, confirmAction } from './common.js';
 import { validTarget, remoteTarget } from './files.js';
 
 const jobs = [];
@@ -76,7 +76,7 @@ export function paintTransfers() {
         ' · ' +
         count +
         ' 项'
-      : 'SFTP · ' + (app.current?.active?.dev?.host || '');
+      : 'SFTP · ' + (safeEndpoint(app.current?.active?.dev));
   const list = $('#transfer-center .jobs');
   if (!list) return;
   list.innerHTML =
@@ -95,11 +95,11 @@ export function paintTransfers() {
               (j.total ? ' / ' + bytes(j.total) : '') +
               (speed ? ' · ' + bytes(Math.round(speed)) + '/s' + eta : ''),
           done: '完成 · ' + bytes(j.sent) + (j.skipped ? ' · 略过 ' + j.skipped + ' 项' : ''),
-          failed: j.error,
+          failed: safeNotice(j.error, '传输失败，请重试'),
           cancelled: '已取消',
         }[j.state];
-        const route = j.dev.name + ' · ' + j.path + (j.op === 'upload' ? ' ← ' : ' → ') + j.local;
-        return `<div class="job">${icon(j.op === 'upload' ? 'Upload' : 'Download')}<div><strong>${esc(j.name)}</strong><small title="${esc(route)}">${esc(route)}</small><small class="${j.state === 'failed' ? 'danger' : ''}">${esc(label)}</small>${j.state === 'active' ? ' <progress ' + (j.total ? 'max="' + j.total + '" value="' + j.sent + '"' : '') + '></progress>' : ''}</div>${j.state === 'done' ? icon('Check') : '<button class="text" data-ticket="' + j.ticket + '" ' + (active && j.stopping ? 'disabled' : '') + '>' + (active ? '取消' : '重试') + '</button>'}</div>`;
+        const route = (safeEndpoint(j.dev) || 'SSH') + ' · ' + j.path + (j.op === 'upload' ? ' ← ' : ' → ') + j.local;
+        return `<div class="job">${icon(j.op === 'upload' ? 'Upload' : 'Download')}<div><strong>${esc(j.name)}</strong><small class="tw-mono" translate="no" title="${esc(route)}">${esc(route)}</small><small class="${j.state === 'failed' ? 'danger' : ''}">${esc(label)}</small>${j.state === 'active' ? ' <progress aria-label="传输进度" ' + (j.total ? 'max="' + j.total + '" value="' + j.sent + '"' : '') + '></progress>' : ''}</div>${j.state === 'done' ? icon('Check') : '<button class="text" data-ticket="' + j.ticket + '" ' + (active && j.stopping ? 'disabled' : '') + '>' + (active ? '取消' : '重试') + '</button>'}</div>`;
       })
       .join('') || '<p class="empty">还没有传输任务</p>';
 }

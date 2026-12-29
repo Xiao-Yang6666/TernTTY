@@ -12,9 +12,13 @@ let term,
   active = false,
   typing = false;
 const send = (data) => channel.postMessage(data);
+let lastSize;
 function resize() {
   if (!active) return;
   fit.fit();
+  const size = term.cols + 'x' + term.rows;
+  if (size === lastSize) return;
+  lastSize = size;
   send({ cols: term.cols, rows: term.rows });
 }
 function paint(theme) {
@@ -23,7 +27,7 @@ function paint(theme) {
 }
 channel.onmessage = ({ data }) => {
   if (data.init) {
-    term?.dispose();
+    if (term) return;
     term = new Terminal({ ...data.init, scrollback: 8000 });
     fit = new FitAddon();
     term.loadAddon(fit);

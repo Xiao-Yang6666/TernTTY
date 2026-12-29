@@ -8,14 +8,15 @@
   border: 1px solid var(--stroke);
   border-radius: 12px;
   overflow: hidden;
-  box-shadow: 0 16px 56px #0007;
+  box-shadow: 0 8px 32px #0004;
 }
 #document-window.full {
   inset: 0;
   border-radius: 0;
 }
 #document-window .doc-heading {
-  padding: 7px 12px;
+  flex: 0 0 36px;
+  padding: 2px 8px;
   border-bottom: 1px solid var(--stroke);
   gap: 6px;
 }
@@ -41,7 +42,7 @@
   color: var(--accent);
 }
 .doc-heading .doc-device {
-  margin: 0 10px;
+  margin: 0 8px;
   user-select: text;
 }
 .doc-footer {
@@ -208,7 +209,7 @@
 }
 .doc-diff > div:not(.line) {
   display: grid;
-  grid-template-columns: 45px 1fr 1fr;
+  grid-template-columns: 5ch repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 .doc-diff code {
@@ -219,4 +220,50 @@
 }
 .doc-diff code + code {
   background: var(--warmbg);
+}
+
+[data-tw] #document-window :is(.doc-heading, .doc-footer, .doc-tabs) {
+  background: var(--tw-bg-shell);
+  color: var(--tw-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+[data-tw] #document-window .doc-heading strong {
+  font-size: var(--tw-font-name);
+  color: var(--tw-ink-primary);
+}
+[data-tw] #document-window .doc-heading button {
+  height: 30px;
+  border-radius: var(--tw-radius-control);
+}
+[data-tw] #document-window #doc-save:enabled {
+  background: var(--tw-accent);
+  color: var(--tw-accent-ink);
+}
+[data-tw] #document-window #doc-save:enabled:hover { background: var(--tw-accent-hover); }
+[data-tw] #document-window #doc-save:disabled {
+  background: transparent;
+  color: var(--tw-ink-muted);
+}
+[data-tw] #document-window[data-dirty=true] #doc-status {
+  font-weight: 600;
+  color: var(--tw-status-warn);
+}
+[data-tw] #document-window .doc-footer #doc-status.danger {
+  font-weight: 600;
+  color: var(--tw-status-danger);
+  overflow-wrap: anywhere;
+}
+[data-tw] #document-window .doc-footer:has(.danger) {
+  border-top-color: var(--tw-status-danger-border);
+}
+[data-tw] #document-window .doc-diff {
+  border-bottom: 1px solid var(--tw-status-warn-border);
+  font-variant-numeric: tabular-nums;
+}
+[data-tw] #document-window :is(.doc-diff code, #doc-pos, #doc-mode) {
+  font-family: var(--mono);
+}
+[data-tw] #document-window #doc-render {
+  padding-inline: max(20px, (100% - 84ch) / 2);
+  overflow-wrap: anywhere;
 }

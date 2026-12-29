@@ -74,7 +74,7 @@
 .file-head button {
   font-size: 12px;
   flex: none;
-  height: 26px;
+  height: 30px;
   border-radius: 6px;
 }
 .file-foot button {
@@ -89,7 +89,7 @@
   overflow: hidden;
 }
 .file-head input {
-  height: 27px;
+  height: 30px;
   padding: 3px 8px;
   font: 12px var(--mono);
   background: var(--panel);
@@ -132,14 +132,10 @@
   font-weight: 550;
 }
 .view-switch {
-  background: var(--faint);
-  padding: 2px;
-  border-radius: 8px;
+  padding: 0;
   gap: 1px;
 }
-.view-switch button {
-  height: 22px;
-}
+
 .file-panes {
   display: flex;
   min-height: 0;
@@ -186,14 +182,14 @@
   padding: 4px 7px;
 }
 #drawer .file-pane .file {
-  height: 29px;
+  height: 30px;
   padding: 0 4px;
   gap: 5px;
 }
 .file-pane .file button:first-child {
   overflow: hidden;
   min-width: 0;
-  height: 27px;
+  height: 30px;
 }
 .file-pane .file .icon {
   width: 22px;
@@ -273,10 +269,9 @@
   right: 16px;
   padding: 10px 14px;
   background: var(--panel);
-  border-radius: 14px;
-  box-shadow:
-    0 14px 60px #0004,
-    var(--edge);
+  border-radius: var(--tw-radius-panel);
+  border: var(--tw-hairline);
+  box-shadow: 0 6px 20px #0003;
   width: min(440px, 90vw);
 }
 .jobs {
@@ -333,19 +328,17 @@
     padding: 0 5px;
   }
 }
-@container (max-width:660px) {
-  .dual .file-divider {
-    width: auto;
-    height: 5px;
-    cursor: row-resize;
-  }
-  .file-panes {
-    flex-direction: column;
-  }
-  #local-pane {
-    border-left: 0;
-    border-top: 1px solid var(--stroke);
-  }
+[data-tw] #desk.right .dual .file-divider {
+  width: auto;
+  height: 5px;
+  cursor: row-resize;
+}
+[data-tw] #desk.right .file-panes {
+  flex-direction: column;
+}
+[data-tw] #desk.right #local-pane {
+  border-left: 0;
+  border-top: var(--tw-hairline);
 }
 @container (max-width:380px) {
   .file-head b {
@@ -392,6 +385,82 @@
     gap: 0;
   }
   .file-foot #transfer {
-    font-size: 10px;
+    font-size: 11px;
   }
+}
+
+[data-tw] #drawer :is(.file-head, .file-bar) {
+  height: 36px;
+  padding-block: 3px;
+  background: var(--tw-bg-surface);
+  color: var(--tw-ink-secondary);
+}
+[data-tw] #drawer .file-head {
+  border-block: 1px solid var(--tw-border-subtle);
+}
+[data-tw] #drawer .file-head input {
+  min-width: 0;
+  background: var(--tw-bg-input);
+  border-color: var(--tw-border-control);
+  border-radius: var(--tw-radius-control);
+}
+[data-tw] #drawer .file-head input:not([type]) {
+  flex: 1;
+  width: 0;
+}
+[data-tw] #drawer .file-foot {
+  font-variant-numeric: tabular-nums;
+  color: var(--tw-ink-secondary);
+  background: var(--tw-bg-shell);
+}
+[data-tw] #drawer .file {
+  border-radius: var(--tw-radius-sm);
+}
+[data-tw] #drawer .file:hover {
+  background: var(--tw-bg-hover);
+}
+[data-tw] #drawer .file:has(:checked) {
+  background: var(--tw-selected-row);
+}
+[data-tw] #drawer .file small {
+  color: var(--tw-ink-tertiary);
+  font-size: var(--tw-font-meta);
+}
+[data-tw] #drawer .file .mode {
+  flex: none;
+  min-width: 4ch;
+  text-align: end;
+}
+[data-tw] #drawer .grid .file .mode { display: none; }
+[data-tw] #drawer .files-area:not(.grid) .file .size {
+  width: 10ch;
+  text-align: end;
+}
+[data-tw] #drawer .files-area:not(.grid) .file .icon {
+  width: 24px;
+  height: 26px;
+}
+@container (max-width: 390px) {
+  [data-tw] #drawer .files-area:not(.grid) .file .size { display: none; }
+}
+[data-tw] #transfer-center .job {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 48px;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+  border-top: 1px solid var(--tw-border-subtle);
+}
+[data-tw] #transfer-center .job > :last-child { justify-self: center; }
+[data-tw] #transfer-center .job small {
+  font-size: var(--tw-font-meta);
+  line-height: 16px;
+}
+[data-tw] #transfer-center .job progress { display: block; margin-top: 4px; }
+[data-tw] #transfer-center .job button { height: 30px; }
+
+@container (max-width: 315px) {
+  [data-tw] #drawer .file-head b { display: none; }
+  [data-tw] #drawer .file-bar { gap: 0; padding-inline: 2px; }
+  [data-tw] #drawer .file-bar .icon { width: 22px; }
+  [data-tw] #drawer .file-head { padding-inline: 2px; }
 }

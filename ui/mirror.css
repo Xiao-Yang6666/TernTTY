@@ -3,14 +3,17 @@ body {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   height: 100vh;
-  padding: 10px;
+  padding: 8px 4px 4px 8px;
   box-sizing: border-box;
   background: #101319;
   color: #9ba8ba;
   font: 12px system-ui;
 }
 footer {
-  padding-top: 6px;
+  padding-top: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 #terminal {
   overflow: hidden;

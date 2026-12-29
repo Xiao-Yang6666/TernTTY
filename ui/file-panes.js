@@ -7,6 +7,7 @@ import {
   app,
   btn,
   esc,
+  safeEndpoint,
   icon,
   bytes,
   time,
@@ -42,13 +43,13 @@ export function recordLocation(state, path) {
 const controls = (local) => `<div class="file-head">
  <b>${icon(local ? 'Monitor' : 'Server', 14)}${t(local ? '本机' : '远程')}</b>
  ${btn(local ? 'fs-local-up' : 'fs-up', 'ArrowUp', '上级目录')}
- <input id="${local ? 'local-path' : 'path'}" aria-label="${local ? '本机' : '远程'}目录" spellcheck="false">
+ <input translate="no" id="${local ? 'local-path' : 'path'}" aria-label="${local ? '本机' : '远程'}目录" spellcheck="false">
  ${btn(local ? 'fs-local-refresh' : 'fs-refresh', 'RefreshCw', '刷新目录')}
  ${local ? btn('fs-pick', 'FolderOpen', '选择本机目录') : btn('fs-star', 'Star', '收藏目录或跳转')}
  <input type="search" id="${local ? 'local-filter' : 'file-filter'}" placeholder="${t('筛选')}" aria-label="筛选${local ? '本机' : '远程'}文件"></div>`;
 export function markup() {
   return `<div class="files-area"><div class="file-bar">
- ${btn('fs-prev', 'ArrowLeft', '后退')}${btn('fs-forward', 'ArrowRight', '前进')}<div id="crumbs"></div>
+ ${btn('fs-prev', 'ArrowLeft', '后退')}${btn('fs-forward', 'ArrowRight', '前进')}<div id="crumbs" translate="no"></div>
  ${btn('fs-sort', 'ListFilter', '排序、隐藏文件与目录比较')}
  ${btn('fs-shell', 'Terminal', '跟随终端目录 · 需要 Shell 支持 OSC 7')}
  ${btn('fs-mkdir', 'FolderPlus', '新建远程目录')}${btn('fs-new', 'FilePlus2', '新建远程文件')}
@@ -58,16 +59,17 @@ export function markup() {
  </div>
  <div class="file-panes">
  <section class="file-pane" id="remote-pane">${controls(false)}<div id="list-progress" role="status"></div><div class="filelist"></div></section>
- <div class="file-divider" role="separator" tabindex="0" aria-label="调整双栏比例"></div>
+ <div class="file-divider" role="separator" aria-valuemin="22" aria-valuemax="78" tabindex="0" aria-label="调整双栏比例"></div>
  <section class="file-pane" id="local-pane" hidden>${controls(true)}<small id="local-message" role="status"></small><div class="filelist local-list"></div></section></div>
  <div class="file-foot"><span id="file-count"></span><button id="send-remote" hidden>下载所选 →</button><button id="send-local" hidden>← 上传所选</button><span class="push" id="transfer"></span></div></div>`;
 }
 export function fileRow(e, i, local = false) {
   const name = esc(e.name);
   const action = local ? 'fs-local-open' : 'fs-open';
-  return `<div class="file" data-${local ? 'local' : 'entry'}="${i}" draggable="${!e.link && (e.dir || e.regular !== false)}">
+  return `<div class="file" translate="no" data-${local ? 'local' : 'entry'}="${i}" draggable="${!e.link && (e.dir || e.regular !== false)}">
  <button data-act="${action}" title="${name} · ${local ? '本机' : esc(e.mode)} · ${time(e.time)}">${icon(e.link ? 'Link2' : e.dir ? 'Folder' : 'FileText')}<span>${name}</span></button>
- <small class="size">${e.dir ? '' : bytes(e.size)}</small><small class="mtime">${e.time ? time(e.time) : ''}</small>
+ ${!local && e.mode ? `<small class="mode tw-mono" title="权限 ${esc(e.mode)}">${esc(e.mode)}</small>` : ''}
+ <small class="size tw-mono">${e.dir ? '' : bytes(e.size)}</small><small class="mtime tw-mono">${e.time ? time(e.time) : ''}</small>
  ${e.dir || e.link ? '' : `<label class="pick"><input type="checkbox" aria-label="选择 ${name}"></label>`}
  ${e.dir && !e.link ? btn(local ? 'fs-send-dir' : 'fs-get-dir', local ? 'Upload' : 'Download', local ? '上传文件夹' : '下载文件夹') : e.link || e.regular === false ? '<span class="file-space"></span>' : local ? btn('fs-send', 'ArrowLeft', '上传至左侧目录') : btn('fs-download', 'Download', '下载文件')}
  ${btn(local ? 'fs-local-more' : 'fs-more', 'Ellipsis', '更多文件操作')}</div>`;
@@ -139,6 +141,7 @@ export function setupFiles(ctx) {
     }
   }
   const divider = $('.file-divider');
+  divider.setAttribute('aria-orientation', $('#desk.right') ? 'horizontal' : 'vertical');
   const ratio = (v) => {
     v = Math.min(78, Math.max(22, v));
     area.style.setProperty('--partition', v + '%');
@@ -150,16 +153,16 @@ export function setupFiles(ctx) {
   divider.onpointermove = (e) => {
     if (!divider.hasPointerCapture(e.pointerId)) return;
     const box = divider.parentElement.getBoundingClientRect();
-    ratio(
-      Math.round(
-        100 *
-          (box.width <= 660 ? (e.clientY - box.y) / box.height : (e.clientX - box.x) / box.width),
-      ),
-    );
+    const vertical = getComputedStyle(divider.parentElement).flexDirection === 'column';
+    const fraction = vertical ? (e.clientY - box.y) / box.height : (e.clientX - box.x) / box.width;
+    ratio(Math.round(100 * fraction));
   };
   divider.ondblclick = () => ratio(50);
   divider.onkeydown = (e) => {
-    if (e.key.startsWith('Arrow')) {
+    if (e.key === 'Enter' || e.key === 'Home') {
+      e.preventDefault();
+      ratio(50);
+    } else if (e.key.startsWith('Arrow')) {
       e.preventDefault();
       ratio(
         Number(divider.getAttribute('aria-valuenow')) +
@@ -343,7 +346,7 @@ export function setupFiles(ctx) {
       throw Error('同一批次包含重名文件，请分批传输');
     const conflicts = batch.filter((e) => !e.custom && seen.has(normal(e.name)));
     const dest = upload
-      ? ctx.dev.name + ' ' + ctx.path
+      ? (safeEndpoint(ctx.dev) || 'SSH') + ' ' + ctx.path
       : batch[0].local.slice(0, -batch[0].name.length);
     const folders = batch.some((e) => e.folder);
     if (!conflicts.length && !folders && batch.length === 1) return start();

@@ -15,6 +15,8 @@ import {
   dialog,
   device,
   esc,
+  safeEndpoint,
+  safeNotice,
   field,
   panel,
   toast,
@@ -168,7 +170,7 @@ export async function openFiles(
   const query = samePath ? $('#file-filter')?.value || '' : '';
   const scroll = samePath ? $('.filelist')?.scrollTop || 0 : 0;
   app.drawer = 'files';
-  panel('文件 · ' + dev.name, markup());
+  panel('文件 · ' + (safeEndpoint(dev) || 'SSH'), markup());
   current = ctx;
   $('#file-filter').value = query;
   setupFiles(ctx);
@@ -317,7 +319,7 @@ export async function openFiles(
       ctx.path = ctx.displayPath = fallback.path;
       updatePath();
     }
-    status.innerHTML = `<div class="file-error"><strong>读取失败</strong><p class="break">${esc(String(error).slice(0, 420))}</p>
+    status.innerHTML = `<div class="file-error"><strong>读取失败</strong><p class="break">${esc(safeNotice(error, '读取失败，请重试').slice(0, 420))}</p>
       ${fallback ? '<small>保留上次结果 · ' + esc(fallback.path) + '</small>' : ''}
       <div class="line">${btn('fs-retry', 'RefreshCw', '重新连接', '重试')}${btn('fs-terminal', 'Terminal', '用终端连接', '打开终端')}</div></div>`;
     drawFiles(ctx);
@@ -441,7 +443,7 @@ export async function fileAction(action, target) {
         ),
       !ctx.readonly &&
         item('remove', entry.dir ? '删除空目录' : '删除文件', 'Trash2', () =>
-          confirmAction('确认删除', dev.name + ' · ' + source, async () => {
+          confirmAction('确认删除', (safeEndpoint(dev) || 'SSH') + ' · ' + source, async () => {
             await request(ctx, entry.dir ? 'rmdir' : 'delete', source);
             refresh();
           }),

@@ -66,6 +66,7 @@ export function attachCompletion(pane, send) {
   const list = document.createElement('div');
   list.className = 'suggestions';
   list.hidden = true;
+  list.setAttribute('aria-label', '命令补全');
   list.setAttribute('role', 'listbox');
   el.append(list);
   let choices = [],
@@ -124,7 +125,7 @@ export function attachCompletion(pane, send) {
       choices
         .map(
           ([command, label], i) =>
-            `<button role="option" type="button" data-suggestion="${i}">${icon('Terminal', 14)}<code>${esc(command)}</code><small>${label}</small></button>`,
+            `<button role="option" type="button" data-suggestion="${i}">${icon('Terminal', 14)}<code translate="no">${esc(command)}</code><small>${label}</small></button>`,
         )
         .join('') +
       '</div><small>↑ ↓ 选择　Tab 补全　Esc 关闭</small>';

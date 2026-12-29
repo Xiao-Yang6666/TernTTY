@@ -71,7 +71,7 @@ export function create(parent, name, text, readonly, changed) {
       EditorState.tabSize.of(2),
       EditorState.readOnly.of(readonly),
       EditorView.editable.of(!readonly),
-      EditorView.contentAttributes.of({ 'aria-label': '文件内容', spellcheck: 'false' }),
+      EditorView.contentAttributes.of({ 'aria-label': '文件内容', spellcheck: 'false', translate: 'no', 'aria-readonly': String(readonly) }),
       EditorState.phrases.of({
         Find: '查找',
         Replace: '替换',
