@@ -240,13 +240,12 @@ impl Action {
                 if let Some(content) = value.get_mut("content") {
                     *content = json!("•••");
                 }
-                if let Some(path) = value["path"].as_str() {
-                    if path.contains(['@', ':', '=', '?'])
+                if let Some(path) = value["path"].as_str()
+                    && (path.contains(['@', ':', '=', '?'])
                         || path.contains(char::is_whitespace)
-                        || path.to_ascii_lowercase().contains("token")
-                    {
-                        value["path"] = json!("•••");
-                    }
+                        || path.to_ascii_lowercase().contains("token"))
+                {
+                    value["path"] = json!("•••");
                 }
                 value
             }
