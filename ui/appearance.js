@@ -1,10 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
-import { $, $$, app, call, esc, icon, run, toast } from './common.js';
+import { $, $$, app, applyWorkbench, call, esc, icon, run, toast } from './common.js';
 import { importPack, extensionsPage } from './extensions.js';
 import { refreshTerminal, active } from './sessions.js';
 import { contrast, validatePack, restorePacks, widgetText } from './extension-api.js';
 import library from './themes.json';
+import { workbenchTokens } from './tw.js';
 import './appearance.css';
+import './settings.css';
 
 const themes = library.map((p) => validatePack(p, true));
 const widgetsBuiltIn = [
@@ -131,17 +133,32 @@ export function applyTerminalStyle(el, options) {
   el.style.setProperty('--term-font', `${fontWeight} ${fontSize}px/${lineHeight} ${fontFamily}`);
 }
 let lastMode;
+// plugin_context is a launch snapshot. Share only display preferences with live windows.
+const displayChannel = globalThis.BroadcastChannel && new BroadcastChannel('tern-appearance');
+function shareAppearance() {
+  const pack = uiTheme();
+  displayChannel?.postMessage({
+    theme: themes.includes(pack) ? pack.id : pack,
+    followSystem: !!app.prefs.followSystem,
+    highContrast: !!app.prefs.highContrast,
+    scale: app.prefs.scale,
+  });
+}
+displayChannel?.addEventListener('message', ({ data }) => {
+  if (data === 'ready') shareAppearance();
+});
+
 function apply() {
   const root = document.documentElement;
-  const { mode, ui } = uiTheme();
-  root.dataset.mode = mode;
-  root.style.colorScheme = mode;
+  const pack = uiTheme();
+  const { mode, ui } = pack;
   for (const [key, value] of Object.entries(ui)) root.style.setProperty('--' + key, value);
   root.style.setProperty(
     '--ink',
     contrast(ui.accent, '#101319') > contrast(ui.accent, '#ffffff') ? '#101319' : '#fff',
   );
-  root.classList.toggle('contrast', !!app.prefs.highContrast);
+  applyWorkbench(pack, !!app.prefs.highContrast);
+  shareAppearance();
   const scale = ([90, 100, 110, 125, 150].includes(app.prefs.scale) ? app.prefs.scale : 100) / 100;
   root.style.zoom = String(scale);
   root.style.setProperty('--scale', scale);
@@ -195,7 +212,7 @@ export function preview(pack, options = terminalOptions(), prompt = app.prefs.pr
   return `<div class="sample" style="background:${t.background};color:${t.foreground};font-family:${esc(options.fontFamily)};font-size:${options.fontSize}px;line-height:${options.lineHeight};font-weight:${options.fontWeight}">
     <div><b style="color:${t.ansi[6]}">${path}</b> git status</div>
     <div><span style="color:${t.ansi[2]}">main</span> <span style="color:${t.ansi[4]}">+12</span> <span style="color:${t.ansi[1]}">-3</span>  <span style="color:${t.ansi[3]}">README.md</span></div>
-    <div><b style="color:${t.ansi[6]}">${path}</b> <i class="preview-${options.cursorStyle} ${options.cursorBlink ? 'pulse' : ''}" style="background:${t.cursor}"></i></div>
+    <div><b style="color:${t.ansi[6]}">${path}</b> <i class="preview-${options.cursorStyle}" style="background:${t.cursor}"></i></div>
   </div>`;
 }
 function chosen(pack) {
@@ -221,8 +238,9 @@ function paintAppearance() {
   $('#match-terminal', box).hidden = app.prefs.terminalTheme === 'match';
 }
 function card(pack) {
-  const { ui, terminal: t } = pack;
-  return `<button class="swatch" data-theme="${pack.id}" aria-pressed="${chosen(pack)}" title="${esc(pack.name)}" style="background:${ui.panel};color:${ui.text}">
+  const { terminal: t } = pack;
+  const colors = workbenchTokens(pack, app.prefs.highContrast);
+  return `<button class="swatch" data-theme="${pack.id}" aria-pressed="${chosen(pack)}" title="${esc(pack.name)}" style="background:${colors['--tw-bg-surface']};color:${colors['--tw-ink-primary']}">
     <span class="theme-name"><span>${icon(pack.mode === 'dark' ? 'Moon' : 'Sun', 13)} ${esc(pack.name)}</span>${icon('Check', 14)}</span>
     <div style="background:${t.background}"><code style="color:${t.cursor}">❯</code>
     ${[2, 4, 5, 3, 1].map((index) => `<i style="background:${t.ansi[index]}"></i>`).join('')}</div>

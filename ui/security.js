@@ -11,6 +11,7 @@ import {
   esc,
   field,
   modal,
+  safeEndpoint,
   segmented,
   dialog,
   toast,
@@ -62,6 +63,7 @@ export function editPolicy(dev) {
       await reload();
       toast('已保存设备权限');
     },
+    true,
   );
   function collect(form) {
     return {
@@ -137,7 +139,7 @@ export function setupSearch() {
   };
 }
 export function securityPage() {
-  return `<div class="page"><div class="page-title"><h1>${t('设置')}</h1><input id="setting-search" type="search" placeholder="${t('搜索设置')}" aria-label="搜索设置"><div class="push">${app.security === 'connect' ? switcher() : ''}</div></div>
+  return `<div class="page settings-page" data-section="${esc(app.security)}"><div class="page-title"><h1>${t('设置')}</h1><input id="setting-search" type="search" placeholder="${t('搜索设置')}" aria-label="搜索设置"><div class="push">${app.security === 'connect' ? switcher() : ''}</div></div>
     <div class="subtabs">${Object.entries({
       general: '通用',
       appearance: '外观',
@@ -158,7 +160,7 @@ function switcher() {
     'Power',
     app.enabled ? '暂停 MCP' : '启用 MCP',
     app.enabled ? '暂停 MCP' : '启用 MCP',
-    app.enabled ? 'danger' : 'primary',
+    app.enabled ? 'danger' : '',
   );
 }
 // Keep credentials out of snapshots, page markup and notifications.
@@ -222,7 +224,7 @@ export async function securityContent() {
         })),
       );
     el.innerHTML = `<div class="block">
-      <div class="line"><div class="tile mint">${icon('PlugZap', 22)}</div><div><h3>本机 MCP 服务</h3><small>${esc(app.endpoint)}</small></div><span class="push tag ${app.enabled ? 'read' : 'off'}">${app.error ? '异常' : app.enabled ? '已启用' : '已暂停'}</span></div>
+      <div class="line">${icon('PlugZap', 18)}<div><h3>本机 MCP 服务</h3><small>${esc(app.endpoint)}</small></div><span class="push mcp-state" role="status" data-enabled="${app.enabled && !app.error}">${app.error ? '异常' : app.enabled ? '已启用' : '已暂停'}</span></div>
       ${app.error ? `<p class="danger">${esc(app.error)}</p>` : '<p>智能体使用同一份设备清单，所有请求都经过设备策略和审批。仅授权选中的设备。这里仅改变当前状态，启动行为请在通用中设置。</p>'}
       ${app.error ? '' : `<section class="mcp-access">
         <label for="mcp-token">${t('MCP 访问令牌')}</label>
@@ -250,11 +252,12 @@ export async function securityContent() {
   } else if (app.security === 'policy') {
     el.innerHTML = `<div class="block"><h3>设备权限始终优先</h3><p>即使智能体选择完全访问，也只可使用本机开放的内置命令和文件工具。系统管理、脚本和复合命令默认拦截。人工终端独立使用。</p>
       <details><summary>查看全部内置命令</summary><p>只读查询</p><div class="chips">${[...app.allow, 'systemctl status/is-active/is-enabled <服务名>'].map((cmd) => `<code>${esc(cmd)}</code>`).join('')}</div>
-      <p>服务变更 · 全部权限并确认一次</p><div class="chips">${app.manage.map((cmd) => `<code>${cmd} &lt;服务名&gt;</code>`).join('')}</div></details></div>
+      <p>服务变更 · 全部权限并确认一次</p><div class="chips">${app.manage.map((cmd) => `<code>${esc(cmd)} &lt;服务名&gt;</code>`).join('')}</div></details></div>
       <p class="padded">单台设备的权限和命令试算位于首页设备行的「设备权限」。</p>`;
   } else {
     const logs = await call('audit');
-    el.innerHTML = `<div class="line"><input id="filter-log" placeholder="筛选设备、动作或结果">${btn('sec-audit', 'RefreshCw', '刷新')}${btn('export-log', 'Download', '导出最近 300 条', '导出')}</div><div id="logs"></div>`;
+    if (!el.isConnected || app.security !== 'audit') return;
+    el.innerHTML = `<div class="line"><input id="filter-log" aria-label="筛选操作记录" placeholder="筛选设备、动作或结果">${btn('sec-audit', 'RefreshCw', '刷新')}${btn('export-log', 'Download', '导出最近 300 条', '导出')}</div><div id="logs"></div>`;
     const draw = () => {
       const q = $('#filter-log').value.toLowerCase();
       $('#logs').innerHTML =
@@ -302,6 +305,15 @@ export async function securityAction(action, id) {
       countdown();
       return;
     }
+    if (action === 'approve' && item.environment === 'prod') {
+      if (!queueIsOpen()) return;
+      const card = $$('.approval', queueRoot).find((el) => el.dataset.id === id);
+      const check = card?.querySelector('[data-confirm-production]');
+      if (!check?.checked) {
+        check?.focus();
+        return;
+      }
+    }
     responding.add(id);
     countdown();
     try {
@@ -316,7 +328,8 @@ export async function securityAction(action, id) {
 }
 const riskNames = { query: '只读查询', change: '写入变更', service: '服务变更', overwrite: '覆盖文件' };
 const environmentNames = { dev: '开发', test: '测试', prod: '生产' };
-const riskName = (item) => Object.hasOwn(riskNames, item.risk) ? riskNames[item.risk] : '风险未知，请仔细核对';
+const riskName = (item, compact = false) => Object.hasOwn(riskNames, item.risk)
+  ? riskNames[item.risk] : compact ? '风险未知' : '风险未知，请仔细核对';
 const environmentName = (item) => Object.hasOwn(environmentNames, item.environment)
   ? environmentNames[item.environment] : '环境未标记';
 const remaining = (expires) =>
@@ -332,22 +345,22 @@ const queueIsOpen = () =>
   queueRoot?.isConnected && !queueRoot.closest('[hidden]') && !queueRoot.closest('dialog:not([open])');
 
 function approvalCard(item) {
-  const action = item.action?.action || item.action;
   const prod = item.environment === 'prod';
   return `<section class="approval" data-id="${esc(item.id)}" tabindex="-1">
-      <div class="line">${icon('Bot')}<strong>MCP</strong>${environmentBadge(item)}
-        <small class="approval-risk">${riskName(item)}</small><small class="push approval-expiry" data-expiry="${esc(item.expires)}"></small></div>
+      <div class="line approval-meta"><strong>${esc(item.device)}</strong>${environmentBadge(item) || '<small>环境未标记</small>'}
+        <small class="approval-risk" title="${riskName(item)}">${riskName(item, true)}</small><small class="push approval-expiry" data-expiry="${esc(item.expires)}"></small></div>
+      <small><span class="tw-mono" translate="no">${esc(safeEndpoint(item.host) || '地址不可用')}</span> · MCP · ${access[item.access] || '权限未知'} · ${modes[item.mode] || '模式未知'}</small>
       ${prod ? '<p class="approval-prod-warning"><strong>生产环境</strong> · 批准前请核对设备、操作与影响。</p>' : ''}
-      <h3>${esc(item.device)}</h3><small>${esc(item.host)} · ${access[item.access] || '权限未知'} · ${modes[item.mode] || '模式未知'}</small>
-      <pre>${esc(item.summary)}</pre>
-      ${action?.path ? `<p class="break">路径 ${esc(action.path)}</p>` : ''}
-      ${action?.kind === 'write' ? `<pre>${esc(action.content)}</pre>` : ''}
-      <p class="break">${esc(item.reason)}</p>
-      <div class="line">${btn('reject', 'X', '拒绝', '拒绝')}${btn('approve', 'Check', '批准一次', '批准一次', prod ? 'danger approval-prod-button' : 'primary')}</div>
+      <details><summary>查看请求原文</summary><div></div></details>
+      ${prod ? '<label class="check"><input type="checkbox" data-confirm-production>我已核对生产设备与操作影响</label>' : ''}
+      <div class="line">${btn('reject', 'X', '拒绝', '拒绝')}${btn('approve', 'Check', '批准一次', '批准一次', prod ? 'danger approval-prod-button' : '')}</div>
     </section>`;
 }
 export function queuePanel() {
   if (modal.open && !modal.classList.contains('home-queue')) return;
+  const focused = document.activeElement;
+  const previous = focused?.closest('.approval');
+  const scroll = queueRoot?.scrollTop || 0;
   const title = '待审批 · ' + app.queue.length;
   const body = `<div class="queue">${
     app.queue
@@ -363,8 +376,37 @@ export function queuePanel() {
   } else {
     app.drawer = 'queue';
     panel(title, body);
-    app.cancelPanel = stopCountdown;
+    app.cancelPanel = () => {
+      queueRoot?.replaceChildren();
+      stopCountdown();
+    };
     startCountdown($('#drawer .queue'));
+  }
+  if (!queueRoot) return;
+  queueRoot.scrollTop = scroll;
+  const items = new Map(app.queue.map((item) => [String(item.id), item]));
+  for (const card of $$('.approval', queueRoot)) {
+    const item = items.get(card.dataset.id);
+    const details = $('details', card);
+    details.ontoggle = () => {
+      const body = $('div', details);
+      if (!details.open) return body.replaceChildren();
+      const action = item.action?.action || item.action;
+      body.innerHTML = `<pre translate="no">${esc(action?.command || item.summary)}</pre>
+        ${action?.path ? `<p class="break" translate="no">路径 ${esc(action.path)}</p>` : ''}
+        ${action?.kind === 'write' ? `<pre translate="no">${esc(action.content)}</pre>` : ''}
+        <p class="break">${esc(item.reason)}</p>`;
+    };
+    const check = $('input', card);
+    if (check) check.onchange = countdown;
+  }
+  if (previous) {
+    const card = $$('.approval', queueRoot).find((el) => el.dataset.id === previous.dataset.id);
+    const control = card && $$('button, summary, input', card).find((el) =>
+      el.tagName === focused.tagName && el.dataset.act === focused.dataset.act && !el.disabled);
+    const target = control || card || queueRoot.parentElement.querySelector('.heading button');
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'nearest' });
   }
 }
 function countdown() {
@@ -376,7 +418,10 @@ function countdown() {
     el.classList.toggle('danger', seconds <= 15);
     const card = el.closest('.approval');
     const disabled = !seconds || responding.has(card.dataset.id) || resolved.has(card.dataset.id);
-    for (const button of $$('button', card)) button.disabled = disabled;
+    const check = $('input', card);
+    if (check) check.disabled = disabled;
+    $('[data-act=reject]', card).disabled = disabled;
+    $('[data-act=approve]', card).disabled = disabled || !!(check && !check.checked);
   }
 }
 function stopCountdown() {

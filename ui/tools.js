@@ -305,6 +305,7 @@ export function toolsPanel(preferred, forcePanel = false) {
     selected = h?.key;
     const s = h && state(tool, h.key);
     const root = $('#tool-panel');
+    root.setAttribute('aria-busy', String(!!s?.busy));
     const pos = root.scrollTop;
     const focus =
       $('#scan-path') === document.activeElement ? document.activeElement.selectionStart : null;
@@ -318,7 +319,7 @@ export function toolsPanel(preferred, forcePanel = false) {
  <div class="line tool-controls">${periodic ? `<label class="check"><input type="checkbox" id="tool-watch" ${watched.has(jobKey(tool, h.key)) ? 'checked' : ''}>每 5 分钟检查</label>` : ''}
  <button class="btn primary push" id="tool-run" ${s.busy ? 'disabled' : ''}>${s.busy ? '运行中…' : esc(tool.action)}</button></div>
  ${periodic ? '<small>仅在应用运行且目标可用时定时检查。</small>' : ''}
- ${s.error ? `<p class="tool-warn">${esc(s.error)}${s.view ? ' · 下方为上次结果' : ''}</p>` : ''}
+ ${s.error ? `<p class="tool-warn" role="alert">${esc(s.error)}${s.view ? ' · 下方为上次结果' : ''}</p>` : ''}
  ${result(tool, s, tool.capability === 'files.clamav' ? currentDirectory(h.key) : '')}`
         : `<section><strong>暂无可用目标</strong><p>请先连接已授权的 SSH 设备，或在插件中心修改设备授权。</p><button class="btn" data-act="plugins">管理插件</button></section>`
     }

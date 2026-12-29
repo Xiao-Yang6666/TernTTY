@@ -135,7 +135,7 @@ export function backupPage() {
   root.innerHTML = `<section id="backup">
  <div class="line"><h3>备份与恢复</h3><button class="btn push" id="relock">${icon('ShieldCheck')}立即锁定</button></div>
  <p>包含设备、分组、偏好、语言、常用命令、工作空间、远程目录收藏、容器星标和插件清单。恢复后需手动打开工作空间。登录密码、私钥内容、MCP 令牌与授权留在本机。</p>
- <div class="bk-tabs">${['创建备份', '恢复数据', '定时备份'].map((l, i) => `<button data-mode="${i}">${l}</button>`).join('')}</div>
+ <div class="bk-tabs" role="group" aria-label="备份任务">${['创建备份', '恢复数据', '定时备份'].map((l, i) => `<button data-mode="${i}">${l}</button>`).join('')}</div>
  <div id="plan"></div>
  <form id="backup-form" class="formsection" autocomplete="off">
  <label id="restore-mode" hidden>恢复方式<select name="restoreMode"><option value="merge">增量合并</option><option value="replace">全量还原</option></select></label>
@@ -161,6 +161,7 @@ export function backupPage() {
     if (busy) return;
     busy = true;
     form.inert = true;
+    form.setAttribute('aria-busy', 'true');
     $('#progress').textContent = msg;
     try {
       await fn();
@@ -169,6 +170,7 @@ export function backupPage() {
     } finally {
       busy = false;
       form.inert = false;
+      form.removeAttribute('aria-busy');
       if (form.isConnected) $('#progress').textContent = '';
     }
   };
@@ -221,8 +223,8 @@ export function backupPage() {
     const plan = await request('status');
     if (!form.isConnected || page !== 2) return;
     $('#plan').innerHTML = plan
-      ? `<div class="bk-plan"><div><strong>${esc(choices[plan.provider])} · ${esc(periods[plan.interval])}</strong> ${esc(plan.endpoint)}
- <small>下次备份 ${time(plan.next)} ${plan.last ? ' · 上次 ' + time(plan.last) + (plan.ok ? ' 成功' : ' 失败，' + esc(plan.error)) : ''}</small></div><button class="btn push" id="stop">停用计划</button></div>`
+      ? `<div class="bk-plan"><div><strong>${esc(choices[plan.provider])} · ${esc(periods[plan.interval])}</strong><div translate="no" class="tw-mono">${esc(plan.endpoint)}</div>
+ <small class="tw-mono">下次备份 ${time(plan.next)} ${plan.last ? ' · 上次 ' + time(plan.last) + (plan.ok ? ' 成功' : ' 失败，' + esc(plan.error)) : ''}</small></div><button class="btn push" id="stop">停用计划</button></div>`
       : '<small>还没有备份计划</small>';
     if (plan)
       $('#stop').onclick = () =>

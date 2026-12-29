@@ -1,6 +1,8 @@
 #plugin-window {
-  height: 100vh;
-  background: var(--panel);
+  height: calc(100vh / var(--scale, 1));
+  display: flex;
+  flex-direction: column;
+  background: var(--tw-bg-surface);
 }
 .docker {
   container-type: inline-size;
@@ -25,8 +27,7 @@
   display: flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 8px;
-  background: var(--faint);
+  background: transparent;
   flex: none;
 }
 #docker-states button {
@@ -38,12 +39,12 @@
 }
 #docker-states span {
   font-variant-numeric: tabular-nums;
-  font-size: 10px;
+  font-size: 11px;
 }
 #docker-states [aria-pressed='true'] {
-  background: var(--control);
-  color: var(--text);
-  box-shadow: var(--edge);
+  background: var(--tw-selected-row);
+  color: var(--tw-ink-primary);
+  font-weight: 600;
 }
 #container-tabs {
   display: flex;
@@ -59,15 +60,15 @@
   display: flex;
   align-items: center;
   flex: none;
-  border-radius: 7px;
+  border-radius: 6px;
   padding-right: 3px;
   height: 26px;
 }
 .container-tab:hover {
-  background: var(--hover);
+  background: var(--tw-bg-hover);
 }
 .container-tab.chosen {
-  background: var(--soft);
+  background: var(--tw-selected-row);
 }
 .container-tab [data-view] {
   padding: 0 6px 0 9px;
@@ -82,25 +83,25 @@
 }
 .container-tab.chosen [data-view] {
   font-weight: 600;
-  color: var(--accent);
+  color: var(--tw-accent-text);
 }
 .container-tab [data-close-view] {
-  border-radius: 5px;
-  width: 18px;
-  height: 18px;
+  border-radius: 4px;
+  width: 24px;
+  height: 24px;
 }
 .container-tab [data-close-view]:hover {
-  background: var(--faint);
+  background: var(--tw-bg-hover);
 }
 .container-tab [data-view] svg,
 [data-pin][aria-pressed='true'] svg,
 #containers em svg {
-  color: var(--warm);
+  color: var(--tw-status-warn);
   fill: currentColor;
 }
 #docker-body [data-container-op='stop']:hover {
-  background: var(--dangerbg);
-  color: var(--red);
+  background: var(--tw-bg-hover);
+  color: var(--tw-status-danger);
 }
 #docker-body #docker-meta .line {
   flex-wrap: wrap;
@@ -130,13 +131,13 @@
   padding: 10px 12px;
 }
 #docker-body aside {
-  border-right: 1px solid var(--faint);
-  background: var(--chrome);
+  border-right: var(--tw-hairline);
+  background: var(--tw-bg-shell);
 }
 #docker-body input,
 .docker select,
 #docker-body .btn {
-  font-size: 13px;
+  font-size: 12px;
   height: 30px;
   padding: 6px 10px;
   flex-shrink: 0;
@@ -163,8 +164,9 @@
   text-align: left;
   gap: 3px;
   justify-content: stretch;
-  padding: 10px;
-  border-radius: 8px;
+  padding: 8px;
+  border-bottom: 1px solid var(--tw-border-subtle);
+  border-radius: 0;
 }
 #containers button:disabled {
   opacity: 1;
@@ -178,7 +180,7 @@
   align-items: center;
   grid-column: 2;
   grid-row: 1;
-  color: var(--muted);
+  color: var(--tw-ink-tertiary);
 }
 #containers small {
   grid-column: 1/-1;
@@ -196,17 +198,17 @@
   margin: 0 9px 2px 0;
 }
 #containers button:hover {
-  background: var(--hover);
+  background: var(--tw-bg-hover);
 }
 #containers [aria-pressed='true'] {
-  background: var(--soft);
-  color: var(--accent);
+  background: var(--tw-selected-row);
+  color: var(--tw-accent-text);
 }
 #docker-summary {
   overflow: auto;
   max-height: 33%;
   overflow-wrap: anywhere;
-  color: var(--muted);
+  color: var(--tw-ink-tertiary);
   font-size: 12px;
 }
 #docker-meta,
@@ -231,9 +233,9 @@
   flex: 1;
   overflow: auto;
   margin: 0;
-  border-radius: 8px;
-  background: var(--bg);
-  font: 12.5px/1.65 var(--mono);
+  border-radius: 0;
+  background: var(--tw-bg-input);
+  font: 12px/1.65 var(--mono);
   padding: 14px;
 }
 #docker-meta .line {
@@ -247,7 +249,7 @@
   padding: 0 4px;
 }
 .container-state.active {
-  color: var(--accent);
+  color: var(--tw-accent-text);
 }
 .read-badge {
   display: inline-flex;
@@ -255,27 +257,26 @@
   gap: 4px;
   font-size: 11px;
   padding: 2px 6px;
-  background: var(--faint);
-  border-radius: 5px;
-  color: var(--muted);
+  background: var(--tw-bg-hover);
+  border-radius: 4px;
+  color: var(--tw-ink-tertiary);
 }
 button.read-badge {
   cursor: pointer;
 }
 button.read-badge:hover {
-  background: var(--hover);
-  color: var(--text);
+  background: var(--tw-bg-hover);
+  color: var(--tw-ink-primary);
 }
 #docker-info {
   font-size: 12px;
-  background: var(--bg);
-  padding: 6px 10px;
-  border-radius: 6px;
+  border-top: var(--tw-hairline);
+  padding: 8px 0;
   margin-top: 6px;
 }
 #docker-body #container-details {
   font-size: 12px;
-  color: var(--muted);
+  color: var(--tw-ink-tertiary);
   gap: 3px;
 }
 #docker-body .icon {
@@ -305,11 +306,11 @@ button.read-badge:hover {
 }
 #log-analysis[aria-pressed='true'],
 #log-options button[aria-pressed='true'] {
-  background: var(--soft);
-  color: var(--accent);
+  background: var(--tw-selected-row);
+  color: var(--tw-accent-text);
 }
 #docker-status.partial {
-  color: var(--warm);
+  color: var(--tw-status-warn);
 }
 #docker-body section:has(#log-options:not([hidden])) {
   overflow-y: auto;
@@ -328,51 +329,50 @@ button.read-badge:hover {
   display: flex;
   padding: 2px;
   gap: 2px;
-  background: var(--bg);
-  border-radius: 7px;
+  background: transparent;
 }
 #log-levels button {
   height: 26px;
   padding: 0 8px;
   font-size: 11px;
   gap: 4px;
-  color: var(--muted);
-  border-radius: 5px;
+  color: var(--tw-ink-tertiary);
+  border-radius: 4px;
 }
 #log-levels button[aria-pressed='true'] {
-  color: var(--text);
-  box-shadow: var(--edge);
-  background: var(--control);
+  color: var(--tw-ink-primary);
+  font-weight: 600;
+  background: var(--tw-selected-row);
 }
 #log-levels button:hover {
-  background: var(--hover);
+  background: var(--tw-bg-hover);
 }
 #log-levels button[data-level='error'],
 #docker-log .log-error {
-  color: var(--red);
+  color: var(--tw-status-danger);
 }
 #log-levels button[data-level='warn'],
 #docker-log .log-warn {
-  color: var(--warm);
+  color: var(--tw-status-warn);
 }
 #log-levels button[data-level='info'],
 #docker-log .log-info {
-  color: var(--blue);
+  color: var(--tw-status-info);
 }
 #log-levels button[data-level='debug'],
 #docker-log .log-debug {
-  color: var(--violet);
+  color: var(--tw-ink-secondary);
 }
 #log-levels button[data-count]:not([data-count=''])::after {
   content: attr(data-count);
   font-variant-numeric: tabular-nums;
 }
 #docker-log .log-time {
-  color: var(--muted);
+  color: var(--tw-ink-tertiary);
 }
 #docker-log .log-error {
-  background: color-mix(in srgb, var(--red) 9%, transparent);
-  border-radius: 3px;
+  background: color-mix(in srgb, var(--tw-status-danger) 9%, transparent);
+  border-radius: 4px;
 }
 #docker-status {
   font-size: 11px;
@@ -411,7 +411,7 @@ button.read-badge:hover {
   max-height: 47%;
 }
 #dock-stack #docker-status {
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.2;
 }
 
@@ -460,7 +460,7 @@ button.read-badge:hover {
   flex-wrap: wrap;
   gap: 4px 12px;
   font-size: 11px;
-  color: var(--muted);
+  color: var(--tw-ink-tertiary);
 }
 #docker-prefs label {
   display: flex;
@@ -487,9 +487,9 @@ button.read-badge:hover {
   min-height: 64px;
 }
 #containers button.compose-group {
-  color: var(--muted);
+  color: var(--tw-ink-tertiary);
   font-size: 11px;
-  background: var(--faint);
+  background: var(--tw-bg-hover);
 }
 #docker-body #log-follow,
 #log-advanced button,
@@ -500,19 +500,19 @@ button.read-badge:hover {
   border-radius: 6px;
 }
 #log-advanced button {
-  background: var(--faint);
+  background: var(--tw-bg-hover);
 }
 #log-advanced [aria-pressed='true'],
 #log-follow[aria-pressed='true'],
 #docker-compare[aria-pressed='true'],
 #log-new,
 #log-find-options[aria-pressed='true'] {
-  color: var(--accent);
-  background: var(--soft);
+  color: var(--tw-accent-text);
+  background: var(--tw-selected-row);
 }
 #docker-log .found {
-  background: var(--warmbg);
-  outline: 1px solid var(--warm);
+  background: var(--tw-bg-active);
+  outline: 1px solid var(--tw-status-warn);
 }
 #docker-view:has(#docker-second) {
   flex-direction: row;
@@ -522,7 +522,9 @@ button.read-badge:hover {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
+  border-left: var(--tw-hairline);
+  padding-left: 8px;
 }
 #docker-second pre {
   padding: 6px 10px;
@@ -530,21 +532,20 @@ button.read-badge:hover {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font: 12.5px/1.48 var(--mono);
-  background: var(--bg);
-  border-radius: 8px;
+  white-space: pre;
+  font: 12px/1.48 var(--mono);
+  background: var(--tw-bg-input);
+  border-radius: 0;
   user-select: text;
 }
 #docker-second .log-error {
-  color: var(--red);
+  color: var(--tw-status-danger);
 }
 #docker-second .log-warn {
-  color: var(--warm);
+  color: var(--tw-status-warn);
 }
 #docker-second .log-time {
-  color: var(--muted);
+  color: var(--tw-ink-tertiary);
 }
 .log-view {
   position: relative;
@@ -553,8 +554,8 @@ button.read-badge:hover {
   position: absolute;
   bottom: 24px;
   right: 16px;
-  background: var(--control);
-  box-shadow: var(--edge);
+  background: var(--tw-selected-row);
+  font-weight: 600;
 }
 #docker-log.hide-time .log-time {
   display: none;
@@ -567,8 +568,8 @@ button.read-badge:hover {
   height: auto;
 }
 #containers .trend {
-  color: var(--accent);
-  font: 10px var(--mono);
+  color: var(--tw-accent-text);
+  font: 11px var(--mono);
 }
 #log-advanced {
   overflow-x: auto;
@@ -583,4 +584,26 @@ button.read-badge:hover {
   #docker-body #log-levels button {
     padding: 0 5px;
   }
+}
+
+[data-tw] #docker-body {
+  font-variant-numeric: tabular-nums;
+  background: var(--tw-bg-surface);
+}
+#docker-second .log-info {
+  color: var(--tw-status-info);
+}
+#docker-second .log-debug {
+  color: var(--tw-ink-secondary);
+}
+#docker-second .line select {
+  flex: 1;
+  min-width: 0;
+}
+#docker-body :is(#containers, #container-tabs, #log-levels) button:focus-visible {
+  outline-offset: -2px;
+}
+#docker-log, #docker-second pre {
+  min-width: 0;
+  tab-size: 4;
 }

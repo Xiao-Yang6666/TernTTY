@@ -116,7 +116,7 @@ function permission(p, installing) {
   const targetRow = (d) => {
     const mcpAvailable = ['read', 'write', 'all'].includes(d.access);
     const termAvailable = (d.ui_access || 'write') === 'all';
-    return `<div class="plugin-device">${scope(d.id, d.name + ' · ' + d.host)}
+    return `<div class="plugin-device" role="group" aria-label="${esc(d.name)}">${scope(d.id, d.name + ' · ' + d.host)}
      ${p.workspace?.terminal ? `<label class="check" title="${termAvailable ? '先勾选左侧设备，打开容器终端时仍需确认' : '请先在设备权限中将「页面手动权限」设为全部'}"><input type="checkbox" name="terminalScope" value="${esc(d.id)}" ${termAvailable ? '' : 'data-off'} ${termAvailable && !installing && old?.terminalScopes?.includes(d.id) ? 'checked' : ''}>容器终端</label>` : ''}
      ${exposes ? `<label class="check" title="${mcpAvailable ? '先勾选左侧设备，再允许智能体调用' : '请先在设备权限中开启 MCP'}"><input type="checkbox" name="mcpScope" value="${esc(d.id)}" ${mcpAvailable ? '' : 'data-off'} ${mcpAvailable && !installing && old?.mcpScopes?.includes(d.id) ? 'checked' : ''}>${mcpAvailable ? '开放 MCP' : 'MCP 已关闭'}</label>` : ''}</div>`;
   };
@@ -125,16 +125,16 @@ function permission(p, installing) {
     title,
     `<div class="plugin-title">${icon('ShieldCheck', 22)}<div><h3>${esc(p.name)} · v${esc(p.version)}</h3><small>${esc(p.id)} · ${p.official ? '发行版签名' : '社区自签名'} · ${esc(p.author)}</small></div></div>
  <p>${esc(p.description)}</p>
- <div class="permission-box"><strong>${labels[p.capability]}</strong><p>${rights[p.capability]}</p>
+ <div class="permission-box" role="group" aria-label="插件能力与限制"><strong>${labels[p.capability]}</strong><p>${rights[p.capability]}</p>
  ${p.workspace ? '<p>容器文件与手动启停按「页面手动权限」开放，交互终端需单独勾选且只能在桌面使用；均与 MCP 策略隔离。</p>' : ''}
  <small>运行于 WebAssembly 沙箱，不授予网络、任意命令或凭据访问。</small></div>
  ${
    count
      ? '<input type="hidden" name="scope" value="window">'
-     : `<div><strong>授权目标</strong><div class="plugin-scope">
+     : `<div><strong>授权目标</strong><div class="plugin-scope" role="group" aria-label="授权目标">
  ${p.capability === 'events.read' ? (app.platform === 'macos' ? '' : scope('local', app.platform === 'linux' ? '本机 · Linux' : '本机 · Windows')) : ''}
  ${app.devices.map(targetRow).join('') || '<small>尚未添加 SSH 设备</small>'}</div>
- ${exposes ? `<div class="mcp-notice"><strong>智能体工具 · 遵循设备权限</strong><p>${mcpNames.map(esc).join(' · ')}</p><small>默认仅桌面使用。开放后，接入 MCP 的智能体按设备权限调用声明的工具，可包含文件写入与服务变更。请核对文件根目录及审批策略。独立工具授权不会更改内置命令权限。</small></div>` : ''}
+ ${exposes ? `<div class="mcp-notice"><strong>智能体工具 · 遵循设备权限</strong><p>${mcpNames.map(esc).join('<br>')}</p><small>默认仅桌面使用。开放后，接入 MCP 的智能体按设备权限调用声明的工具，可包含文件写入与服务变更。请核对文件根目录及审批策略。独立工具授权不会更改内置命令权限。</small></div>` : ''}
  <small>不勾选则保持停用。更改授权或更新会停止已有的定时任务。</small></div>`
  }
  ${p.official ? '' : '<p class="danger">社区签名只验证包与密钥对应，首次安装请通过可信渠道核对指纹。</p>'}
