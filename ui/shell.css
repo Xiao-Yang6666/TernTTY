@@ -63,7 +63,7 @@
   background: none;
   color: var(--tw-accent-text);
 }
-[data-tw] #home:has(> .launch) {
+[data-tw] #home:has(> .launch, .settings-page:is([data-section='general'], [data-section='commands'])) {
   background: var(--tw-bg-canvas);
 }
 #home .launch {
@@ -92,6 +92,18 @@
 #modal.launcher .searchbox:focus-within {
   outline: 2px solid var(--tw-border-focus);
   outline-offset: 1px;
+  box-shadow: none;
+}
+/* The composite search field owns the focus ring, including in contrast mode. */
+[data-tw] #modal.launcher .searchbox input:focus-visible {
+  outline: none !important;
+}
+#modal.launcher .pick-body.palette {
+  margin-top: 0;
+}
+#modal.launcher .palette .searchbox {
+  border-color: var(--tw-border-control);
+  border-radius: var(--tw-radius-control);
 }
 #home .launch #quick input,
 #modal.launcher #pick-search {
