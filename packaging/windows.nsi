@@ -6,7 +6,7 @@ Unicode true
 !include nsDialogs.nsh
 Name "TernTTY"
 !ifndef VERSION
-!define VERSION "0.6.7"
+!define VERSION "0.7.0"
 !endif
 !ifndef UNKEY
 !ifdef LAYOUT_TEST
