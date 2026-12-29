@@ -1,4 +1,4 @@
-import { $, app, icon, esc, toast, bytes, confirmAction } from './common.js';
+import { $, app, icon, esc, safeEndpoint, safeNotice, toast, bytes, confirmAction } from './common.js';
 import './document.css';
 
 let bundle, current;
@@ -37,17 +37,18 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
   box.id = 'document-window';
   resume.id = 'resume-document';
   resume.hidden = true;
-  resume.title = dev.name + ' · ' + path;
-  box.innerHTML = `<div class="line doc-heading">${icon('FileText', 18)}<strong>${esc(entry.name)}</strong><small class="doc-device">${esc(dev.name)} · ${esc(path)}</small>
+  const endpoint = safeEndpoint(dev) || 'SSH';
+  resume.title = endpoint + ' · ' + path;
+  box.innerHTML = `<div class="line doc-heading">${icon('FileText', 18)}<strong>${esc(entry.name)}</strong><small class="doc-device tw-mono" translate="no">${esc(endpoint)} · ${esc(path)}</small>
     <button class="icon push" id="doc-find" title="查找与替换 Ctrl+F">${icon('Search')}</button>
     <button class="btn" id="doc-preview" hidden>预览</button>
     <button class="btn primary" id="doc-save" disabled title="保存至远端 Ctrl+S">保存</button>
     <button class="icon" id="doc-min" title="收起并保留草稿 Esc">${icon('Minus')}</button>
     <button class="icon" id="doc-max" title="切换全屏">${icon('Maximize2')}</button>
     <button class="icon" id="doc-close" title="关闭">${icon('X')}</button></div>
-    <div class="doc-tabs"></div><div class="doc-diff" hidden></div>
+    <div class="doc-tabs"></div><div class="doc-diff" translate="no" hidden></div>
     <div id="doc-source"></div><article id="doc-render" hidden tabindex="0"></article>
-    <div class="line doc-footer"><span id="doc-status">正在读取文件…</span><span id="doc-mode" class="push"></span><span id="doc-pos"></span></div>`;
+    <div class="line doc-footer"><span id="doc-status" role="status">正在读取文件…</span><span id="doc-mode" class="push"></span><span id="doc-pos"></span></div>`;
   current?.box.remove();
   current?.resume.remove();
   document.body.append(box, resume);
@@ -60,7 +61,7 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
     find = $('#doc-find');
   const doc = (current = {
     name: entry.name,
-    device: dev.name,
+    device: endpoint,
     id: dev.id,
     path,
     box,
@@ -131,6 +132,7 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
   }
   function update() {
     window.dispatchEvent(new Event('work-change'));
+    box.dataset.dirty = String(doc.dirty);
     save.disabled = entry.readonly || entry.link || doc.busy || !doc.dirty;
     current?.tabs();
     resume.textContent = (doc.dirty ? '● ' : '') + entry.name;
@@ -157,6 +159,7 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
     message('正在保存并校验远端版本…');
     try {
       const result = await write(content, revision);
+      doc.conflict = false;
       diff.hidden = true;
       diff.replaceChildren();
       revision = result.revision;
@@ -165,8 +168,9 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
       message(doc.dirty ? '仍有未保存的修改' : '已保存到远端 · ' + bytes(result.size));
       refresh();
     } catch (e) {
-      message(String(e), true);
+      message(safeNotice(e, '保存失败，未覆盖远端文件'), true);
       if (String(e).includes('远端内容已更改')) {
+        doc.conflict = true;
         try {
           const remote = await read();
           const local = editor.read().split('\n'),
@@ -196,7 +200,7 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
           };
           diff.hidden = false;
         } catch (error) {
-          message('未覆盖，读取最新版本失败 · ' + error, true);
+          message('未覆盖，读取最新版本失败 · ' + safeNotice(error), true);
         }
       }
     } finally {
@@ -242,7 +246,7 @@ export async function openDocument({ dev, path, entry, read, write, refresh }) {
         pos.textContent = '行 ' + line + ' · 列 ' + col;
         if (!changed) return;
         doc.dirty = !editor.document().eq(savedDoc);
-        if (!doc.busy) message(doc.dirty ? '● 未保存' : '未修改');
+        if (!doc.busy && !doc.conflict) message(doc.dirty ? '● 未保存' : '未修改');
         update();
       },
     );

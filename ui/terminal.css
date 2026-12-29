@@ -1,0 +1,169 @@
+/* Keep chrome outside the FitAddon measurement box. */
+[data-tw] #sessions .tab {
+  gap: 1px;
+  background: var(--tw-border-default);
+}
+[data-tw] #sessions .console {
+  margin: 8px 4px 4px 8px;
+}
+[data-tw] #sessions .pane-top {
+  flex: 0 0 30px;
+  padding-inline: 8px 4px;
+  background: var(--tw-bg-shell);
+  color: var(--tw-ink-secondary);
+}
+[data-tw] #sessions .pane-top span,
+[data-tw] #instruments .where,
+[data-tw] #drawer .forward strong span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+[data-tw] #sessions .pane:focus-within .pane-top {
+  color: var(--tw-accent-text);
+  background: var(--tw-selected-row);
+}
+[data-tw] #sessions :is(.find, .reopen, .retry-state) {
+  inset: 4px 4px auto auto;
+  max-width: calc(100% - 8px);
+  padding: 3px 4px;
+  border: var(--tw-hairline);
+  border-radius: var(--tw-radius-control);
+  background: var(--tw-bg-surface);
+  color: var(--tw-ink-primary);
+  gap: 4px;
+}
+[data-tw] #sessions .pane:not(:only-child) :is(.find, .reopen, .retry-state) {
+  margin-top: 30px;
+}
+[data-tw] #sessions :is(.reopen, .retry-state) {
+  left: 4px;
+  right: auto;
+  color: var(--tw-status-warn);
+  padding-inline-start: 8px;
+}
+[data-tw] #sessions .retry-state:not([hidden]) {
+  top: 46px;
+}
+[data-tw] #sessions .find {
+  z-index: 8;
+}
+[data-tw] #sessions .find input {
+  min-width: 0;
+  height: 30px;
+}
+[data-tw] #sessions .suggestions {
+  border-radius: var(--tw-radius-control);
+  box-shadow: none;
+  padding: 3px;
+}
+[data-tw] #sessions .suggestions small {
+  font-size: var(--tw-font-meta);
+}
+[data-tw] #instruments,
+[data-tw] #desk #dock {
+  height: 36px;
+  min-height: 36px;
+  flex: none;
+  background: var(--tw-bg-shell);
+  color: var(--tw-ink-secondary);
+  font-size: var(--tw-font-control);
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+[data-tw] #instruments {
+  padding-inline: 12px 8px;
+  gap: 12px;
+  border-bottom: var(--tw-hairline);
+}
+[data-tw] #instruments .where {
+  min-width: 0;
+  color: var(--tw-ink-primary);
+}
+[data-tw] #ssh-link {
+  display: flex;
+  flex: none;
+}
+[data-tw] #instruments #readings {
+  min-width: 0;
+  overflow: hidden;
+  gap: 12px;
+  color: var(--tw-ink-secondary);
+  font-size: var(--tw-font-meta);
+}
+[data-tw] #readings > span {
+  gap: 4px;
+}
+[data-tw] #readings b {
+  width: 4ch;
+}
+[data-tw] #instruments .metric-card {
+  border: var(--tw-hairline);
+  background: var(--tw-bg-surface);
+  color: var(--tw-ink-primary);
+  padding: 12px;
+  gap: 8px 16px;
+  border-radius: var(--tw-radius-panel);
+  overflow-wrap: anywhere;
+}
+[data-tw] #instruments .metric-card b {
+  font-family: var(--mono);
+}
+[data-tw] #desk #dock {
+  border-top: var(--tw-hairline);
+}
+[data-tw] #desk #dock :is(.btn, .icon),
+[data-tw] #instruments .icon {
+  height: 30px;
+  border-radius: var(--tw-radius-control);
+}
+[data-tw] #desk.right #dock-stack {
+  border-left: var(--tw-hairline);
+}
+[data-tw] #desk.right #drawer {
+  border-left: none;
+}
+[data-tw] #desk.floating:not(.maximized) #dock-stack {
+  border: var(--tw-hairline);
+  border-radius: var(--tw-radius-panel);
+  background: var(--tw-bg-surface);
+}
+[data-tw] #desk.docked #drawer {
+  background: var(--tw-bg-surface);
+}
+[data-tw] #desk :is(#side-grip, #dock-grip, #float-grip):focus-visible,
+[data-tw] #instruments #readings:focus-visible {
+  outline: 2px solid var(--tw-border-focus);
+  outline-offset: -2px;
+}
+[data-tw] #drawer .forward {
+  padding: 6px 0;
+  border-bottom: var(--tw-hairline);
+}
+[data-tw] #drawer .forward strong {
+  display: grid;
+  grid-template-columns: 15ch 20px minmax(0, 1fr) 6ch;
+  align-items: center;
+  font-size: var(--tw-font-control);
+  font-weight: 500;
+}
+[data-tw] #drawer .forward strong span {
+  text-align: end;
+}
+@media (max-width: 1050px) {
+  [data-tw] #instruments,
+  [data-tw] #instruments #readings { gap: 6px; }
+  [data-tw] #readings span :is(i, .trend, svg) { display: none; }
+}
+
+[data-tw] #desk.right #dock-stack {
+  max-width: min(70%, max(310px, 100% - 370px));
+}
+[data-tw] #desk.right #stage {
+  container-type: inline-size;
+}
+@container (max-width: 410px) {
+  [data-tw] #desk.right #dock .btn { font-size: 0; gap: 0; }
+  [data-tw] #desk.right #dock button.icon { width: 24px; }
+  [data-tw] #desk.right #dock { gap: 1px; }
+}

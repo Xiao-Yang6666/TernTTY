@@ -1,3 +1,4 @@
+import './terminal.css';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
@@ -5,8 +6,8 @@ import { invoke, Channel } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { $, app, call, esc, btn, fail, toast, run, closePanel, confirmAction, copyText } from './common.js';
 import { openFiles, followDirectory } from './files.js';
-import { device } from './common.js';
-import { syncWorkspace, focusExisting, sameTarget } from './workspace.js';
+import { device, safeEndpoint, safeNotice } from './common.js';
+import { drawLink, syncWorkspace, focusExisting, sameTarget } from './workspace.js';
 import { render, renderBar, renderStatus, refreshHome, home } from './app.js';
 import { attachCompletion } from './completion.js';
 const sessions = $('#sessions');
@@ -35,23 +36,42 @@ export function saveLayout() {
   );
 }
 export function refit(pane) {
-  if (!pane?.el.isConnected || !pane.el.clientWidth || !pane.el.clientHeight) return;
-  if (!pane.pendingFit) pane.fit.fit();
+  if (!pane || pane.fitFrame || pane.closed) return;
+  pane.fitFrame = requestAnimationFrame(() => {
+    pane.fitFrame = null;
+    if (!pane.closed) fitVisible(pane);
+  });
+}
+function fitVisible(pane) {
+  if (!pane.el.isConnected || !pane.el.clientWidth || !pane.el.clientHeight) return;
+  if (pane.pendingOptions) {
+    pane.term.options = pane.pendingOptions;
+    pane.pendingOptions = null;
+    // The paused renderer flushes its resize on the first visible render.
+    // Fit with those cell metrics before the next paint, preserving the prompt.
+    pane.pendingFit ??= pane.term.onRender(() => {
+      if (!pane.el.clientHeight) return;
+      pane.pendingFit.dispose();
+      pane.pendingFit = null;
+      fitVisible(pane);
+    });
+    pane.term.refresh(0, pane.term.rows - 1);
+  }
+  if (pane.pendingFit) return;
+  const size = pane.fit.proposeDimensions();
+  if (size && (size.cols !== pane.term.cols || size.rows !== pane.term.rows)) pane.fit.fit();
 }
 export function refreshTerminal() {
   for (const p of panes()) {
     const options = terminalOptions(device(p.resource?.host.id || p.dev?.id));
     applyTerminalStyle(p.el, options);
-    // Hidden tabs pause the xterm renderer. Fitting before its first visible
-    // paint leaves the scroll range at the old cell height and hides the prompt.
-    if (!p.el.clientHeight && !p.pendingFit) {
-      p.pendingFit = p.term.onRender(() => {
-        p.pendingFit.dispose();
-        p.pendingFit = null;
-        requestAnimationFrame(() => refit(p));
-      });
+    // xterm measures font metrics when options change. A display:none
+    // ancestor would leave it using the previous cell dimensions on resume.
+    if (!p.el.clientHeight) p.pendingOptions = options;
+    else {
+      p.pendingOptions = null;
+      p.term.options = options;
     }
-    p.term.options = options;
     if (p.mirror?.live) p.mirror.channel.postMessage({ appearance: options });
     refit(p);
   }
@@ -90,7 +110,7 @@ export async function detach(p) {
       channel.postMessage({
         init: terminalOptions(device(p.resource?.host.id || p.dev?.id)),
         screen,
-        title: p.resource?.name || p.dev?.name || '本地终端',
+        title: p.resource?.name || (p.dev ? safeEndpoint(p.dev) || 'SSH' : p.wsl ? 'WSL' : '本地终端'),
       });
       view.live = true;
     } else if (data.leave) unmirror(p);
@@ -163,6 +183,7 @@ function retryStatus(pane, text = '') {
   const el = $('.retry-state', pane.el);
   el.hidden = !text;
   $('span', el).textContent = text;
+  drawLink(pane);
 }
 function stopRetryClock(pane) {
   clearInterval(pane.retry);
@@ -172,8 +193,8 @@ function cancelRetry(pane) {
   if (!pane.retry && !pane.automatic) return;
   pane.generation++;
   stopRetryClock(pane);
-  retryStatus(pane);
   pane.automatic = false;
+  retryStatus(pane);
   clearTimeout(pane.probe);
   if (pane.state === 'opening') invalidateOpening(pane);
 }
@@ -224,6 +245,7 @@ function disconnected(pane, code) {
   unmirror(pane);
   pane.id = null;
   pane.state = 'offline';
+  pane.sample = null;
   pane.ready = false;
   pane.tunnels.clear();
   pane.docker = null;
@@ -269,9 +291,9 @@ export function selectTab(tab) {
   renderStatus();
   refreshHome();
   syncWorkspace();
+  tab.panes.forEach(refit);
   requestAnimationFrame(() => {
-    tab.panes.forEach(refit);
-    tab.active?.term.focus();
+    if (tab === app.current && app.page === 'term') tab.active?.term.focus();
   });
 }
 export function write(pane, text) {
@@ -371,19 +393,21 @@ async function connect(pane, { automatic = false } = {}) {
   pane.state = 'opening';
   $('.reopen', pane.el).hidden = true;
   retryStatus(pane, automatic ? '正在进行第 ' + pane.attempts + '/3 次重连…' : '');
-  refit(pane);
+  // The initial PTY request needs the visible dimensions synchronously.
+  fitVisible(pane);
+  const size = [pane.term.cols, pane.term.rows];
   let id, endedEarly, exitCode;
   pendingOpens++;
   try {
     id = pane.resource
       ? await invoke('resource_terminal', {
           target: pane.resource.target,
-          size: [pane.term.cols, pane.term.rows],
+          size,
           output,
         })
       : await invoke('open_session', {
           device: pane.dev?.id || (pane.wsl ? '@wsl' : ''),
-          size: [pane.term.cols, pane.term.rows],
+          size,
           tmux: pane.tmux ? { enabled: true, key: pane.tmuxKey } : false,
           output,
         });
@@ -394,7 +418,7 @@ async function connect(pane, { automatic = false } = {}) {
     if (current()) {
       pane.diagnostic += String(error);
       pane.authFailed ||= authFailed(pane.diagnostic);
-      pane.term.writeln(String(error));
+      pane.term.writeln(safeNotice(error, '连接失败'));
       disconnected(pane, automatic ? 255 : undefined);
     }
     return;
@@ -407,12 +431,13 @@ async function connect(pane, { automatic = false } = {}) {
     return;
   }
   pane.id = id;
+  if (!endedEarly && (pane.term.cols !== size[0] || pane.term.rows !== size[1]))
+    sendSize(id, pane.term.cols, pane.term.rows);
   if (endedEarly) {
     disconnected(pane, exitCode);
     return;
   }
   checkReady(pane);
-  sendSize(id, pane.term.cols, pane.term.rows);
   renderStatus();
 }
 export function openTarget(dev, key = '') {
@@ -455,7 +480,7 @@ export function newTab(dev, direction = '', wsl = false, options = {}) {
   tab.el.style.flexDirection = tab.direction;
   const el = document.createElement('div');
   el.className = 'pane';
-  el.innerHTML = `<div class="pane-top"><span>${esc(options.resource?.name || dev?.name || (wsl ? 'WSL' : app.platform && app.platform !== 'windows' ? '本地终端' : 'PowerShell'))}</span>${btn('remove-pane', 'X', '关闭分屏')}</div><div class="console"></div>
+  el.innerHTML = `<div class="pane-top"><span>${esc(options.resource?.name || (dev && (safeEndpoint(dev) || 'SSH')) || (wsl ? 'WSL' : app.platform && app.platform !== 'windows' ? '本地终端' : 'PowerShell'))}</span>${btn('remove-pane', 'X', '关闭分屏')}</div><div class="console"></div>
    <div class="find" hidden><input placeholder="搜索终端">${btn('prev-hit', 'ArrowUp', '上一个')}${btn('next-hit', 'ArrowDown', '下一个')}${btn('hide-find', 'X', '关闭搜索')}</div>
    <div class="reopen" hidden><small class="reason"></small>${btn('reconnect', 'RotateCw', '重新连接', '重新连接')}</div>
    <div class="retry-state line" hidden><span role="status"></span>${btn('stop-retry', null, '取消重连', '取消')}</div>`;
@@ -526,7 +551,7 @@ export function newTab(dev, direction = '', wsl = false, options = {}) {
     ) {
       return confirmAction(
         '生产环境 · 确认粘贴',
-        (pane.resource?.name || pane.dev.name) +
+        (pane.resource?.name || safeEndpoint(pane.dev) || 'SSH') +
           ' · ' +
           text.split(/\r\n?|\n/).length +
           ' 行，换行可能立即执行命令。',
@@ -551,7 +576,7 @@ export function newTab(dev, direction = '', wsl = false, options = {}) {
   pane.completion = attachCompletion(pane, (text) => write(pane, text));
   pane.observer = new ResizeObserver(() => refit(pane));
   pane.observer.observe($('.console', el));
-  el.onpointerdown = () => {
+  el.onpointerdown = el.onfocusin = () => {
     if (tab.active !== pane) {
       tab.active = pane;
       syncWorkspace();
@@ -627,6 +652,8 @@ export function closePane(pane, confirmed = false) {
   pane.completion.hide();
   if (pane.id) run(() => invoke('close_session', { id: pane.id }));
   pane.observer.disconnect();
+  cancelAnimationFrame(pane.fitFrame);
+  pane.pendingFit?.dispose();
   pane.disposeCoords?.();
   pane.term.dispose();
   pane.el.remove();

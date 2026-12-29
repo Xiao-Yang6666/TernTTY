@@ -13,9 +13,12 @@ import {
   closePanel,
   toast,
   run,
-  address,
+  safeEndpoint,
+  safeNotice,
+  linkStrip,
 } from './common.js';
 import { active, panes, selectTab, newTab } from './sessions.js';
+import { t } from './locale.js';
 import { applyDock } from './commands.js';
 import { dockerPanel } from './docker.js';
 import { save } from './appearance.js';
@@ -41,10 +44,11 @@ export function focusExisting(key, dev) {
 }
 let watching;
 function watch(p) {
-  if (watching === p) return;
+  if (watching === p && (!p || p.watchId === p.id)) return;
   if (watching) {
     const { watchId } = watching;
     watching.channel = null;
+    watching.sample = null;
     if (watchId)
       invoke('monitor', { id: watchId, enabled: false, channel: new Channel() }).catch(() => {});
   }
@@ -56,7 +60,7 @@ function watch(p) {
   p.sample = null;
   p.cpuSamples = [];
   channel.onmessage = (value) => {
-    if (p.channel !== channel || p !== watching) return;
+    if (p.channel !== channel || p !== watching || p.id !== p.watchId || !p.ready) return;
     if (Number.isFinite(value.cpu)) {
       p.cpuSamples.push(Math.max(0, Math.min(value.cpu, 100)));
       if (p.cpuSamples.length > 12) p.cpuSamples.shift();
@@ -94,23 +98,43 @@ function detailMetrics(p) {
   const el = $('.metric-card'),
     m = p.sample;
   if (!el || !m) return;
-  const gb = (k) => (k / 1048576).toFixed(1);
+  const gb = (k) => Number.isFinite(k) ? (k / 1048576).toFixed(1) : '—';
   const speed = (v) => (Number.isFinite(v) ? (v / 1048576).toFixed(2) + ' MiB/s' : '—');
   const uptime = Number.isFinite(m.uptime)
     ? Math.floor(m.uptime / 86400) + ' 天 ' + Math.floor((m.uptime % 86400) / 3600) + ' 小时'
     : '—';
-  el.innerHTML = `<strong>${esc(m.os || p.dev.name)}</strong><small>已运行 ${uptime}</small><span>CPU</span><b>${p.cpuSamples?.length > 1 ? cpuGraph(p.cpuSamples) : ''} ${m.cpu ?? '—'}%</b><span>内存</span><b>${gb(m.memory)} / ${gb(m.total)} GiB</b><span>根分区</span><b>${gb(m.disk)} / ${gb(m.capacity)} GiB</b><span>网络</span><b>↑ ${speed(m.up)}　↓ ${speed(m.down)}</b><span>SSH 往返</span><b>${m.latency == null ? '—' : Number(m.latency) + ' ms'}</b>`;
+  el.innerHTML = `<strong>${esc(m.os || safeEndpoint(p.dev) || 'SSH')}</strong><small>已运行 ${uptime}</small><span>CPU</span><b>${p.cpuSamples?.length > 1 ? cpuGraph(p.cpuSamples) : ''} ${Number.isFinite(m.cpu) ? m.cpu : '—'}%</b><span>内存</span><b>${gb(m.memory)} / ${gb(m.total)} GiB</b><span>根分区</span><b>${gb(m.disk)} / ${gb(m.capacity)} GiB</b><span>网络</span><b>↑ ${speed(m.up)}　↓ ${speed(m.down)}</b><span>SSH 往返</span><b>${Number.isFinite(m.latency) && m.latency > 0 ? Math.max(1, Math.round(m.latency)) + ' ms' : '—'}</b>`;
+}
+export function drawLink(p) {
+  if (p !== active() || !p?.dev || app.page !== 'term') return;
+  const slot = $('#ssh-link');
+  if (!slot) return;
+  const state = p.ready
+    ? 'online'
+    : p.retry || p.automatic
+      ? 'retrying'
+      : p.state === 'offline' ? 'offline' : 'connecting';
+  const html = linkStrip({ state, latency: p.sample?.error ? null : p.sample?.latency, t });
+  if (slot.reading !== html) {
+    slot.reading = html;
+    slot.innerHTML = html;
+  }
 }
 function drawReadings(p) {
   const el = $('#readings');
   if (!el || p !== active()) return;
+  drawLink(p);
   const m = p.sample;
   if (!p.ready || app.prefs.metrics === false) {
     el.innerHTML = '';
     return;
   }
   if (m?.error) {
-    el.innerHTML = btn('metrics-retry', 'RefreshCw', m.error + ' · 点击重试', '指标不可用', 'text');
+    $('.metric-card')?.remove();
+    el.removeAttribute('tabindex');
+    el.removeAttribute('role');
+    el.onclick = el.onkeydown = null;
+    el.innerHTML = btn('metrics-retry', 'RefreshCw', '指标不可用 · 点击重试', '指标不可用', 'text');
     return;
   }
   el.tabIndex = 0;
@@ -127,14 +151,16 @@ function drawReadings(p) {
     if (!p.sample || p.sample.error) return;
     const card = document.createElement('div');
     card.className = 'metric-card';
+    card.setAttribute('role', 'region');
+    card.setAttribute('aria-label', el.title);
     $('#instruments').append(card);
     detailMetrics(p);
-    card.style.left =
-      Math.max(8, Math.min(innerWidth - card.offsetWidth - 10, el.getBoundingClientRect().left)) +
-      'px';
-    card.style.top = el.getBoundingClientRect().bottom + 9 + 'px';
+    const box = el.getBoundingClientRect();
+    const scale = box.width / el.offsetWidth || 1;
+    card.style.left = Math.max(4, Math.min(innerWidth / scale - card.offsetWidth - 4, box.left / scale)) + 'px';
+    card.style.top = box.bottom / scale + 4 + 'px';
   };
-  const unit = (k) => (k / 1048576).toFixed(1) + ' GB';
+  const unit = (k) => Number.isFinite(k) ? (k / 1048576).toFixed(1) + ' GB' : '—';
   const meter = (name, glyph, value, title, samples = []) => {
     const percent = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : null;
     const trend = samples.length > 1;
@@ -219,7 +245,7 @@ export function showDocker(tool, p) {
       workspace: (kind, c) => {
         if (active() !== p || p.id !== parent || !p.ready) return toast('请重新连接设备', true);
         const target = { plugin: tool.id, revision: tool.revision, parent, id: c.id };
-        const name = 'Docker · ' + c.name + ' @ ' + p.dev.name;
+        const name = 'Docker · ' + safeNotice(c.name, '容器') + ' @ ' + (safeEndpoint(p.dev) || 'SSH');
         if (kind === 'terminal') {
           const existing = panes().find(
             (x) =>
@@ -251,7 +277,7 @@ export function showDocker(tool, p) {
       },
       tool,
       id: p.id,
-      name: p.dev.name,
+      name: safeEndpoint(p.dev) || 'SSH',
       deviceId: p.dev.id,
       stars: () => app.prefs['docker-stars']?.[p.dev.id] || [],
       saveStars: (items) =>
@@ -290,18 +316,64 @@ export function forgetDocker() {
 }
 function clampFloat(left, top) {
   const box = $('#dock-stack');
-  box.style.left = Math.max(0, Math.min(left, innerWidth - box.offsetWidth)) + 'px';
+  const scale = box.getBoundingClientRect().width / box.offsetWidth || 1;
+  box.style.left = Math.max(0, Math.min(left, innerWidth / scale - box.offsetWidth)) + 'px';
   box.style.top =
-    Math.max(0, Math.min(top, $('#dock').getBoundingClientRect().top - box.offsetHeight)) + 'px';
+    Math.max(0, Math.min(top, $('#dock').getBoundingClientRect().top / scale - box.offsetHeight)) + 'px';
 }
 function keepPanelVisible() {
   if ($('#desk.floating:not(.maximized)')) {
-    const box = $('#dock-stack').getBoundingClientRect();
-    clampFloat(box.left, box.top);
+    const box = $('#dock-stack');
+    clampFloat(box.offsetLeft, box.offsetTop);
   }
 }
 window.addEventListener('resize', keepPanelVisible);
-new ResizeObserver(keepPanelVisible).observe($('#dock-stack'));
+new ResizeObserver(() => {
+  keepPanelVisible();
+  const desk = $('#desk');
+  if (!desk.classList.contains('docked')) return;
+  const right = desk.classList.contains('right');
+  const grip = $(right ? '#side-grip' : '#dock-grip');
+  const fraction = right ? $('#dock-stack').offsetWidth / desk.clientWidth
+    : $('#drawer').offsetHeight / desk.clientHeight;
+  if (grip && Number.isFinite(fraction)) grip.setAttribute('aria-valuenow', Math.round(fraction * 100));
+  $('.file-divider')?.setAttribute('aria-orientation', right ? 'horizontal' : 'vertical');
+}).observe($('#dock-stack'));
+function initGrip(grip) {
+  const desk = $('#desk'), stack = $('#dock-stack');
+  const right = grip.id === 'side-grip', floating = grip.id === 'float-grip';
+  const key = right ? '--dock-width' : '--dock-height';
+  grip.tabIndex = 0;
+  grip.setAttribute('role', floating ? 'button' : 'separator');
+  grip.setAttribute('aria-controls', 'drawer');
+  grip.setAttribute('aria-label', floating ? '方向键移动面板，回车复位' : '方向键调整大小，回车复位');
+  if (!floating) grip.setAttribute('aria-orientation', right ? 'vertical' : 'horizontal');
+  const reset = () => {
+    if (floating) {
+      stack.style.left = stack.style.top = '';
+    } else {
+      desk.style.removeProperty(key);
+      localStorage.removeItem(key);
+    }
+  };
+  grip.ondblclick = reset;
+  grip.onkeydown = (e) => {
+    const step = e.shiftKey ? 48 : 16;
+    const x = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+    const y = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+    if (e.key === 'Enter' || e.key === 'Home' || (floating && e.key === ' ')) reset();
+    else if (floating && (x || y)) clampFloat(stack.offsetLeft + x, stack.offsetTop + y);
+    else if (!floating && (right ? x : y)) {
+      const value = right
+        ? Math.max(406, Math.min(desk.clientWidth * 0.7, stack.offsetWidth - x))
+        : Math.max(198, Math.min(desk.clientHeight * 0.7, $('#drawer').offsetHeight - y));
+      desk.style.setProperty(key, value + 'px');
+      localStorage.setItem(key, value);
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+}
 function initDock(dock) {
   if (!dock.dataset.initialized) {
     dock.dataset.initialized = '1';
@@ -313,6 +385,7 @@ function initDock(dock) {
     }
   }
   const desk = $('#desk');
+  initGrip(dock.id === 'dock' ? $('#dock-grip') : dock);
   dock.onmousedown = (e) => {
     if (e.button === 0) e.preventDefault();
   };
@@ -325,6 +398,7 @@ function initDock(dock) {
     )
       return;
     const box = $('#dock-stack').getBoundingClientRect();
+    const scale = desk.getBoundingClientRect().width / desk.offsetWidth;
     const floating = desk.classList.contains('floating');
     if (!['dock-grip', 'float-grip', 'side-grip'].includes(e.target.id)) return;
     const right = desk.classList.contains('right');
@@ -332,18 +406,18 @@ function initDock(dock) {
     dock.onpointermove = (event) => {
       if (!dock.hasPointerCapture(event.pointerId)) return;
       if (floating)
-        clampFloat(box.left + event.clientX - e.clientX, box.top + event.clientY - e.clientY);
+        clampFloat((box.left + event.clientX - e.clientX) / scale, (box.top + event.clientY - e.clientY) / scale);
       else if (right)
         desk.style.setProperty(
           '--dock-width',
-          Math.max(406, Math.min(desk.clientWidth * 0.7, box.right - event.clientX)) + 'px',
+          Math.max(406, Math.min(desk.clientWidth * 0.7, (box.right - event.clientX) / scale)) + 'px',
         );
       else
         desk.style.setProperty(
           '--dock-height',
           Math.max(
             198,
-            Math.min(desk.clientHeight * 0.7, box.bottom - event.clientY - dock.offsetHeight),
+            Math.min(desk.clientHeight * 0.7, (box.bottom - event.clientY) / scale - dock.offsetHeight),
           ) + 'px',
         );
     };
@@ -360,8 +434,12 @@ document.addEventListener('pointerdown', (e) => {
   if (!e.target.closest('#readings,.metric-card')) $('.metric-card')?.remove();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') $('.metric-card')?.remove();
-});
+  if (e.key !== 'Escape' || !$('.metric-card') || $('dialog[open], .action-menu')) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  $('.metric-card').remove();
+  $('#readings')?.focus();
+}, true);
 let shown;
 export function syncWorkspace() {
   const p = app.page === 'term' ? active() : null;
@@ -383,7 +461,7 @@ export function syncWorkspace() {
     ? btn('move-dock', 'PanelBottomOpen', '将面板移到底部')
     : btn('move-dock', 'PanelRightOpen', '将面板移到右侧');
   dock.innerHTML = remote
-    ? `<div id="dock-grip" title="拖动调整大小"></div>${controls}<span class="push" id="dock-device">${esc(remote.name)}</span>${move}<div data-dock-open>${btn('float-dock', 'PanelsTopLeft', '悬浮面板')}${btn('max-dock', 'Maximize2', '最大化面板')}${btn('dock-close', 'X', '收起面板')}</div>`
+    ? `<div id="dock-grip" title="拖动调整大小"></div>${controls}<span class="push" id="dock-device">${esc(safeEndpoint(remote) || 'SSH')}</span>${move}<div data-dock-open>${btn('float-dock', 'PanelsTopLeft', '悬浮面板')}${btn('max-dock', 'Maximize2', '最大化面板')}${btn('dock-close', 'X', '收起面板')}</div>`
     : '';
   if (remote) {
     $('#dock [data-act=add-tunnel]').disabled = !valid;
@@ -414,7 +492,9 @@ export function syncWorkspace() {
       : '';
     return;
   }
-  el.innerHTML = `<span class="where"><i class="dot ${p.ready ? 'live' : ''}"></i>${esc(p.ready ? address(remote) : p.state === 'offline' ? '已断开' : '正在连接 · ' + remote.name)}</span>
+  const endpoint = esc(safeEndpoint(remote) || 'SSH');
+  el.innerHTML = `<span class="where tw-mono" translate="no" title="${endpoint}">${endpoint}</span>
+    <span id="ssh-link"></span>
     <div id="readings"></div><div class="line push session-tools">${tools}</div>`;
   drawReadings(p);
   updateDock();
@@ -455,14 +535,14 @@ function showTunnels(p) {
   p.panel = 'tunnels';
   app.drawer = 'tunnels';
   panel(
-    '隧道 · ' + p.dev.name,
+    '隧道 · ' + (safeEndpoint(p.dev) || 'SSH'),
     `<div class="tunnel-list">
     <div class="line"><small>本地端口转发</small>${btn('add-tunnel', 'Plus', '添加隧道', '添加', 'push')}</div>
     ${
       [...p.tunnels.values()]
         .map(
           (t) => `<div class="forward" data-port="${t.local}">
-      <div><strong>127.0.0.1:${t.local} ${icon('ArrowRight', 14)} ${esc(p.dev.name)}:${t.remote}</strong>
+      <div><strong class="tw-mono" translate="no"><span>127.0.0.1:${t.local}</span>${icon('ArrowRight', 14)}<span title="${esc(safeEndpoint({ ...p.dev, port: t.remote }) || 'SSH')}">${esc(safeEndpoint({ ...p.dev, port: null }) || 'SSH')}</span><span>:${t.remote}</span></strong>
       <small>${t.failed ? '最近一次连接失败，请检查目标服务' : t.connections ? '连接数 ' + t.connections : '本机监听中'}</small></div>
       ${btn('stop-tunnel', 'Square', '停止隧道')}</div>`,
         )
@@ -483,8 +563,7 @@ export async function workspaceAction(action, target) {
     } else desk.classList.toggle('maximized');
     updateDock();
     if ($('#desk.floating:not(.maximized)')) {
-      const box = $('#dock-stack').getBoundingClientRect();
-      clampFloat(box.left, box.top);
+      keepPanelVisible();
     }
     p.term.focus();
     return;
@@ -536,7 +615,7 @@ export async function workspaceAction(action, target) {
   const id = p.id;
   dialog(
     '添加本地隧道',
-    `<p>将本机端口转发到 ${esc(p.dev.name)} 上的本地服务。</p>
+    `<p>将本机端口转发到 ${esc(safeEndpoint(p.dev) || 'SSH')} 上的本地服务。</p>
     <div class="pair">${field('本机端口', 'local', '', '例如 8080', 'number', true)}
     ${field('设备端口', 'remote', '', '例如 80', 'number', true)}</div>
     <small>两端均使用 127.0.0.1，隧道只在当前会话有效。</small>`,
