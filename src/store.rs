@@ -252,6 +252,9 @@ fn identifier(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b".-_:".contains(&c))
 }
 impl Device {
+    pub fn shell_audit(&self, request_id: &str) -> String {
+        json!({"tool":"run_shell","requestId":request_id,"environment":self.environment,"risk":"shell"}).to_string()
+    }
     pub fn same_connection(&self, other: &Self) -> bool {
         self.host == other.host
             && self.port == other.port
@@ -301,7 +304,7 @@ impl Device {
                 && !self.name.chars().any(char::is_control),
             "设备名称无效"
         );
-        if !self.root.is_empty() {
+        if !self.root.is_empty() && !(self.access == Access::All && self.root == "/") {
             crate::policy::check_path(&self.root)?;
         }
         for line in &self.allow {

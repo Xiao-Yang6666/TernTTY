@@ -10,7 +10,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 /// Owns the local askpass endpoint. Dropping it cancels the listener and
 /// causes its worker to remove the endpoint from the registry.
@@ -368,7 +368,13 @@ async fn limited(mut stream: impl AsyncRead + Unpin) -> Result<(String, bool)> {
         output.extend_from_slice(&chunk[..len]);
         truncated |= len < count;
     }
-    Ok((String::from_utf8_lossy(&output).into_owned(), truncated))
+    // Replacement characters can expand invalid UTF-8 beyond the byte cap.
+    let mut text = String::from_utf8_lossy(&output).into_owned();
+    if text.len() > 65536 {
+        text.truncate(text.floor_char_boundary(65536));
+        truncated = true;
+    }
+    Ok((text, truncated))
 }
 fn remote_command(line: &str) -> Result<String> {
     use crate::policy::QueryPlan;
@@ -422,6 +428,94 @@ pub async fn exec(dev: &Device, secret: &str, line: &str) -> Result<serde_json::
         ensure!(code!=255,"SSH 连接失败，先通过终端核对指纹和认证配置。{stderr}");
         Ok(serde_json::json!({"stdout":stdout,"stderr":stderr,"exitCode":code,"truncated":trunc_out||trunc_err}))
     }).await.context("SSH 执行超时，远端状态待核对")?
+}
+
+fn shell_script(command: &str, cwd: Option<&str>) -> String {
+    let mut script = String::new();
+    if let Some(dir) = cwd {
+        let path = if dir.starts_with('/') {
+            dir.to_owned()
+        } else {
+            format!("./{dir}")
+        };
+        script.push_str(&format!("CDPATH='' cd {} || exit 1\n", shell_quote(&path)));
+    }
+    script.push_str(command);
+    script.push('\n');
+    script
+}
+
+pub fn shell_timed_out() -> serde_json::Value {
+    serde_json::json!({"stdout":"","stderr":"","exitCode":null,"truncated":true,
+        "timedOut":true,"message":"操作超时，远端执行状态未知"})
+}
+
+pub async fn run_shell(
+    dev: &Device,
+    secret: &str,
+    command_text: &str,
+    cwd: Option<&str>,
+    timeout_secs: u64,
+) -> Result<serde_json::Value> {
+    let script = shell_script(command_text, cwd);
+    let mut cmd = command(dev, secret, false)?;
+    cmd.stdin(Stdio::piped()).arg(&dev.host).arg("sh -s");
+    let mut child = spawn(cmd)?;
+    let mut input = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let run = async {
+        let send = async move { input.write_all(script.as_bytes()).await };
+        let (sent, out, err, status) =
+            tokio::join!(send, limited(stdout), limited(stderr), child.wait());
+        let code = status?.code().unwrap_or(-1);
+        if code == 0 {
+            sent.context("脚本发送失败")?;
+        }
+        let (stdout, a) = out?;
+        let (stderr, b) = err?;
+        Ok(
+            serde_json::json!({"stdout":stdout,"stderr":stderr,"exitCode":code,"truncated":a||b,"timedOut":false}),
+        )
+    };
+    shell_deadline(timeout_secs, run).await
+}
+
+async fn shell_deadline(
+    timeout_secs: u64,
+    run: impl std::future::Future<Output = Result<serde_json::Value>>,
+) -> Result<serde_json::Value> {
+    tokio::time::timeout(Duration::from_secs(timeout_secs), run)
+        .await
+        .unwrap_or_else(|_| Ok(shell_timed_out()))
+}
+
+#[tokio::test(start_paused = true)]
+async fn shell_transport_bounds() -> Result<()> {
+    assert_eq!(
+        shell_script("pwd", Some("/a'b $(id)")),
+        "CDPATH='' cd '/a'\\''b $(id)' || exit 1\npwd\n"
+    );
+    for size in [65536, 65537] {
+        let bytes = vec![b'x'; size];
+        let (text, truncated) = limited(bytes.as_slice()).await?;
+        assert_eq!(text.len(), 65536);
+        assert_eq!(truncated, size > 65536);
+    }
+    let binary = vec![0xff; 65536];
+    let (text, truncated) = limited(binary.as_slice()).await?;
+    assert!(truncated && text.len() <= 65536);
+    let started = tokio::time::Instant::now();
+    let timeout = shell_deadline(5, std::future::pending()).await?;
+    assert_eq!(started.elapsed(), Duration::from_secs(5));
+    assert_eq!(timeout["timedOut"], true);
+    assert!(
+        timeout["message"]
+            .as_str()
+            .unwrap()
+            .contains("远端执行状态未知")
+    );
+    Ok(())
 }
 
 fn shell_quote(value: &str) -> String {

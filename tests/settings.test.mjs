@@ -121,6 +121,20 @@ test('production requires an explicit check and UI permissions stay separate fro
   assert.equal(groups.length, 2);
   assert.ok(groups[1] > groups[0]);
   await shot(page, 'device-policy');
+  await page.fill('[name=root]', '');
+  for (const access of ['read', 'write']) {
+    await page.click(`label:has([name=access][value=${access}])`);
+    assert.match(await page.innerText('#root-help.tw-alert'), /未设置 MCP 文件根目录/);
+    assert.equal(await page.inputValue('[name=root]'), '');
+  }
+  await page.click('[data-root="/srv/app"]');
+  assert.equal(await page.inputValue('[name=root]'), '/srv/app');
+  await page.fill('[name=root]', '');
+  await page.click('label:has([name=access][value=all])');
+  await page.click('label:has([name=mode][value=full])');
+  assert.match(await page.innerText('#root-help'), /run_shell.*全盘/);
+  assert.match(await page.innerText('#mode-help'), /未标环境.*生产设备/);
+  assert.equal(await page.inputValue('[name=root]'), '');
   await page.keyboard.press('Escape');
   await page.evaluate(() => {
     window.requests = [{

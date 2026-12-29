@@ -274,7 +274,7 @@ impl Sftp {
             _child: Some(child),
             seq: 0,
             retry: None,
-            device_root: (!dev.root.is_empty()).then(|| dev.root.clone()),
+            device_root: policy::files_enabled(dev).then(|| policy::file_root(dev).to_owned()),
             scope_root: None,
             #[cfg(test)]
             interrupt_after: None,
@@ -303,7 +303,11 @@ impl Sftp {
     }
     async fn bind_root(&mut self, root: &str) -> Result<()> {
         let resolved = self.realpath(root).await?;
-        check_canonical_root(&resolved)?;
+        if root == "/" {
+            ensure!(resolved == "/", "文件系统根目录已变化");
+        } else {
+            check_canonical_root(&resolved)?;
+        }
         ensure!(
             self.lstat(&resolved).await?.is_dir(),
             "授权根目录不存在或不是目录"
@@ -316,10 +320,7 @@ impl Sftp {
         Ok(())
     }
     async fn bind_agent_path(&mut self, path: &str, mutating: bool) -> Result<()> {
-        let root = self
-            .device_root
-            .clone()
-            .context("设备未配置授权目录，禁止 MCP 文件操作")?;
+        let root = self.device_root.clone().context("未设置 MCP 文件根目录")?;
         policy::validate_agent_path(&root, path, mutating)?;
         self.bind_root(&root).await
     }
@@ -349,7 +350,9 @@ impl Sftp {
                 policy::is_within_root(root, resolved),
                 "路径超出设备授权目录"
             );
-            policy::check_components_safe(resolved.split('/').skip(1))?;
+            if root != "/" {
+                policy::check_components_safe(resolved.split('/').skip(1))?;
+            }
         }
         Ok(())
     }
@@ -369,13 +372,15 @@ impl Sftp {
         overwrite: bool,
     ) -> Result<(String, Option<Attrs>)> {
         let (dir, leaf) = split_parent(path)?;
-        policy::check_components_safe([leaf])?;
+        if self.scope_root.as_deref() != Some("/") {
+            policy::check_components_safe([leaf])?;
+        }
         let parent_real = self.guard_existing(dir).await?;
         ensure!(
             self.lstat(&parent_real).await?.is_dir(),
             "真实父路径不是目录"
         );
-        let target = format!("{parent_real}/{leaf}");
+        let target = format!("{}/{leaf}", parent_real.trim_end_matches('/'));
         self.ensure_in_root(&target)?;
         ensure!(
             self.scope_root.as_ref() != Some(&target),
@@ -492,7 +497,7 @@ impl Sftp {
             .context("断点续传连接失败")?;
         if self.scope_root.is_some() {
             client.scope_root = self.scope_root.clone();
-            client.bind_root(&dev.root).await?;
+            client.bind_root(policy::file_root(&dev)).await?;
         }
         *self = client;
         Ok(())
@@ -990,7 +995,9 @@ impl Sftp {
     pub async fn change(&mut self, op: &str, path: &str, to: &str) -> Result<Value> {
         let mut target = to.to_owned();
         if self.scope_root.is_some() {
-            policy::check_components_safe(path.split('/').skip(1))?;
+            if self.scope_root.as_deref() != Some("/") {
+                policy::check_components_safe(path.split('/').skip(1))?;
+            }
             match op {
                 "mkdir" => {
                     let (resolved, _) = self.guard_target(path, false).await?;
@@ -1060,7 +1067,8 @@ impl Sftp {
                     entry["link"] == false
                         && entry["name"].as_str().is_some_and(|name| {
                             !name.contains(['/', '\\'])
-                                && policy::check_path(&format!("{path}/{name}")).is_ok()
+                                && (self.scope_root.as_deref() == Some("/")
+                                    || policy::check_path(&format!("{path}/{name}")).is_ok())
                         })
                 });
                 let truncated = entries.len() > 300;
@@ -1086,7 +1094,10 @@ impl Sftp {
                 self.bind_agent_path(path, true).await?;
                 self.change("mkdir", path, "").await
             }
-            Action::ContainerFile { .. } | Action::Exec { .. } | Action::DockerQuery { .. } => {
+            Action::RunShell { .. }
+            | Action::ContainerFile { .. }
+            | Action::Exec { .. }
+            | Action::DockerQuery { .. } => {
                 bail!("错误的 SFTP 操作")
             }
         }
@@ -1820,6 +1831,32 @@ mod tests {
             panic!("expected file query: {line}");
         };
         client.query_file(&query).await
+    }
+
+    #[tokio::test]
+    async fn all_disk_keeps_guarded_io() -> Result<()> {
+        let (mut client, _fs) = mock_client("/").await;
+        client.agent(&Action::List { path: "/".into() }).await?;
+        client
+            .agent(&Action::Mkdir {
+                path: "/demo".into(),
+            })
+            .await?;
+        client.agent(&write_action("/etc/demo", false)).await?;
+        client.agent(&write_action("/etc/demo", true)).await?;
+        assert_eq!(
+            client.agent(&read_action("/etc/demo")).await?["content"],
+            "updated"
+        );
+        for cmd in [
+            "head -n 1 /etc/demo",
+            "tail -n 1 /etc/demo",
+            "grep -F -n -m 200 updated /etc/demo",
+        ] {
+            query(&mut client, cmd).await?;
+        }
+        assert!(client.agent(&read_action("/etc/../demo")).await.is_err());
+        Ok(())
     }
 
     #[tokio::test]

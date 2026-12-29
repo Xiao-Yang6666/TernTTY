@@ -193,9 +193,9 @@ export const address = (dev) => {
   const endpoint = safeEndpoint(dev);
   return endpoint && dev.user ? dev.user + '@' + endpoint : endpoint;
 };
-export const access = { off: '未开放', read: '只读', write: '读写', all: '全部' };
+export const access = { off: '未开放', read: '只读', write: '读写', all: '全部权限' };
 export const uiAccess = { read: '只读', write: '读写', all: '全部' };
-export const modes = { auto: '帮我审批', ask: '逐次确认', full: '完全访问' };
+export const modes = { auto: '帮我审批', ask: '逐次确认', full: '完全信任' };
 export const bytes = (n) =>
   n < 1024
     ? n + ' B'
@@ -363,7 +363,7 @@ export function segmented(name, selected, options) {
   return `<div class="segment">${Object.entries(options)
     .map(
       ([key, label]) =>
-        `<label><input type="radio" name="${name}" value="${key}" ${selected === key ? 'checked' : ''}><span>${label}</span></label>`,
+        `<label><input type="radio" name="${name}" value="${key}" ${selected === key ? 'checked' : ''}><span>${t(label)}</span></label>`,
     )
     .join('')}</div>`;
 }

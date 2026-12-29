@@ -221,7 +221,11 @@ fn manage(hub: &Hub, op: &str, mut data: Value) -> Result<Value> {
         "permission" => {
             let dev: Device = serde_json::from_value(data["device"].clone())?;
             let action: policy::Action = serde_json::from_value(data["action"].clone())?;
-            Ok(json!(policy::decide(&dev, &action)))
+            let mut verdict = json!(policy::decide(&dev, &action));
+            if matches!(action, policy::Action::RunShell { .. }) && verdict["decision"] != "deny" {
+                verdict["preview"] = action.approval_preview()["command"].clone();
+            }
+            Ok(verdict)
         }
         "respond" => {
             app.answer(id, data["approve"] == true)?;

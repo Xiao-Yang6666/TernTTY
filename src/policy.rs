@@ -64,6 +64,7 @@ pub enum Risk {
     Change,
     Service,
     Overwrite,
+    Shell,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -116,7 +117,7 @@ impl FileQuery {
             }
         }
         ensure!(query_token(self.path()), "文件查询需要单个绝对路径");
-        check_path(self.path())
+        absolute_path(self.path())
     }
 }
 
@@ -133,6 +134,14 @@ pub enum Action {
     DockerQuery {
         mode: crate::docker_logs::Mode,
         query: crate::docker_logs::Query,
+    },
+    RunShell {
+        #[serde(skip_serializing)]
+        command: String,
+        #[serde(default, skip_serializing)]
+        cwd: Option<String>,
+        #[serde(default = "default_timeout", deserialize_with = "shell_timeout")]
+        timeout_secs: u64,
     },
     Exec {
         command: String,
@@ -154,13 +163,102 @@ pub enum Action {
     },
 }
 
+fn default_timeout() -> u64 {
+    120
+}
+fn shell_timeout<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    Ok(i64::deserialize(d)?.clamp(5, 300) as u64)
+}
+
+pub fn file_root(dev: &Device) -> &str {
+    if dev.access == Access::All && dev.root.is_empty() {
+        "/"
+    } else {
+        &dev.root
+    }
+}
+
+pub fn files_enabled(dev: &Device) -> bool {
+    dev.access != Access::Off
+        && (dev.access == Access::All && file_root(dev) == "/" || check_path(&dev.root).is_ok())
+}
+
+fn absolute_path(path: &str) -> Result<()> {
+    ensure!(
+        path.len() < 1024 && normalize_posix(path).as_deref() == Some(path),
+        "目标路径非法或超出根目录"
+    );
+    Ok(())
+}
+
+fn validate_device_path(dev: &Device, path: &str, mutating: bool) -> Result<()> {
+    ensure!(!file_root(dev).is_empty(), "未设置 MCP 文件根目录");
+    ensure!(files_enabled(dev), "MCP 文件根目录无效");
+    validate_agent_path(file_root(dev), path, mutating)
+}
+
+// Only expose known command words and operators. Arbitrary shell arguments,
+// quoted strings, here-docs and file contents can all carry credentials.
+fn shell_preview(command: &str) -> String {
+    let mut out = Vec::new();
+    for word in command.split_whitespace().take(96) {
+        match word {
+            "curl" | "wget" | "bash" | "sh" | "sudo" | "apt" | "apt-get" | "install" | "docker"
+            | "systemctl" | "restart" | "start" | "stop" | "reload" | "ls" | "pwd" | "id"
+            | "echo" | "cat" | "printf" | "rm" | "mv" | "cp" | "mkdir" | "cd" | "git"
+            | "python" | "node" | "|" | "&&" | "||" | ";" => out.push(word),
+            _ if out.last() != Some(&"•••") => out.push("•••"),
+            _ => {}
+        }
+    }
+    out.join(" ")
+}
+
 impl Action {
+    pub fn approval_preview(&self) -> serde_json::Value {
+        use serde_json::json;
+        match self {
+            Self::RunShell {
+                command,
+                cwd,
+                timeout_secs,
+            } => {
+                json!({"kind":"run_shell","command":shell_preview(command),"cwd":cwd.as_ref().map(|_|"•••"),"timeout_secs":timeout_secs})
+            }
+            Self::Exec { command } => {
+                let preview = if READ.contains(&command.as_str()) {
+                    command.to_owned()
+                } else {
+                    shell_preview(command)
+                };
+                json!({"kind":"exec","command":preview})
+            }
+            Self::ContainerFile { action, .. } => action.approval_preview(),
+            Self::DockerQuery { .. } => json!({"kind":"docker_query"}),
+            _ => {
+                let mut value = json!(self);
+                if let Some(content) = value.get_mut("content") {
+                    *content = json!("•••");
+                }
+                if let Some(path) = value["path"].as_str() {
+                    if path.contains(['@', ':', '=', '?'])
+                        || path.contains(char::is_whitespace)
+                        || path.to_ascii_lowercase().contains("token")
+                    {
+                        value["path"] = json!("•••");
+                    }
+                }
+                value
+            }
+        }
+    }
     pub fn summary(&self) -> String {
         match self {
             Self::ContainerFile {
                 container, action, ..
             } => format!("容器 {container} · {}", action.summary()),
             Self::DockerQuery { mode, query } => query.summary(*mode),
+            Self::RunShell { .. } => "run_shell".into(),
             Self::Exec { command } => command.chars().take(512).collect(),
             Self::List { path } => format!("列目录 {path}"),
             Self::Read { path } => format!("读取 {path}"),
@@ -183,10 +281,23 @@ impl Action {
                 query.check(*mode)?;
                 return Ok(Risk::Query);
             }
+            Self::RunShell { command, cwd, .. } => {
+                ensure!(
+                    device.access == Access::All,
+                    "自定义 Shell 需要设备「全部」权限"
+                );
+                for value in std::iter::once(command).chain(cwd) {
+                    ensure!(
+                        !value.trim().is_empty() && value.len() <= 32768 && !value.contains('\0'),
+                        "Shell 参数必须为非空 UTF-8 文本，最多 32 KiB，禁止 NUL"
+                    );
+                }
+                return Ok(Risk::Shell);
+            }
             Self::Exec { command } => {
                 return match parse_query(command)? {
                     Some(QueryPlan::File(query)) => {
-                        validate_agent_path(&device.root, query.path(), false)?;
+                        validate_device_path(device, query.path(), false)?;
                         Ok(Risk::Query)
                     }
                     Some(QueryPlan::System { .. }) => Ok(Risk::Query),
@@ -198,8 +309,8 @@ impl Action {
             | Self::Mkdir { path }
             | Self::Write { path, .. } => path,
         };
-        validate_agent_path(
-            &device.root,
+        validate_device_path(
+            device,
             path,
             matches!(self, Self::Write { .. } | Self::Mkdir { .. }),
         )?;
@@ -219,7 +330,10 @@ impl Action {
                 })
             }
             Self::Mkdir { .. } => Ok(Risk::Change),
-            Self::ContainerFile { .. } | Self::Exec { .. } | Self::DockerQuery { .. } => {
+            Self::RunShell { .. }
+            | Self::ContainerFile { .. }
+            | Self::Exec { .. }
+            | Self::DockerQuery { .. } => {
                 unreachable!()
             }
         }
@@ -227,9 +341,13 @@ impl Action {
 }
 
 pub(crate) fn validate_agent_path(root: &str, path: &str, mutating: bool) -> Result<()> {
-    check_path(root)?;
-    check_path(path)?;
-    ensure!(is_within_root(root, path), "路径超出设备授权目录");
+    if root == "/" {
+        absolute_path(path)?;
+    } else {
+        check_path(root).context("未设置 MCP 文件根目录或根目录无效")?;
+        check_path(path).context("目标路径非法或超出根目录")?;
+        ensure!(is_within_root(root, path), "目标路径非法或超出根目录");
+    }
     ensure!(!mutating || path != root, "禁止操作授权根目录本身");
     Ok(())
 }
@@ -237,7 +355,7 @@ pub(crate) fn validate_agent_path(root: &str, path: &str, mutating: bool) -> Res
 pub fn check_path(path: &str) -> Result<()> {
     ensure!(
         path.starts_with('/') && path.len() < 1024,
-        "请设置绝对路径作为 MCP 文件根目录"
+        "目录必须为有效绝对路径"
     );
     let mut parts = path[1..].split('/');
     ensure!(
@@ -532,8 +650,13 @@ pub fn decide(dev: &Device, action: &Action) -> Decision {
     if risk == Risk::Service && dev.access != Access::All {
         return Deny("服务管理需要设备「全部」权限".into());
     }
-    if matches!(risk, Risk::Overwrite | Risk::Service) {
-        return Ask("覆盖文件或变更服务必须逐次确认".into());
+    if dev.mode == Mode::Full {
+        if dev.environment == "prod"
+            && matches!(risk, Risk::Shell | Risk::Overwrite | Risk::Service)
+        {
+            return Ask("生产设备执行 Shell、覆盖文件或变更服务需要确认".into());
+        }
+        return Allow("设备已完全信任".into());
     }
     if dev.mode == Mode::Ask {
         return Ask("该设备要求逐次确认".into());
@@ -552,16 +675,12 @@ pub fn decide(dev: &Device, action: &Action) -> Decision {
             Action::DockerQuery { .. } => dev.allow.iter().any(|v| v == LOGS),
             _ => true,
         };
-        if !allowed && !dev.allow.is_empty() && dev.mode != Mode::Full {
+        if !allowed && !dev.allow.is_empty() {
             return Ask("未在此设备的自动允许清单内".into());
         }
         return Allow("内置只读操作".into());
     }
-    if dev.mode == Mode::Full {
-        Allow("授权目录内新建".into())
-    } else {
-        Ask("写入需要确认".into())
-    }
+    Ask("执行 Shell、写入或服务变更需要确认".into())
 }
 
 #[cfg(test)]
@@ -571,6 +690,7 @@ mod tests {
         Device {
             access: Access::All,
             mode: Mode::Full,
+            environment: "prod".into(),
             root: "/srv/app".into(),
             ..Default::default()
         }
@@ -782,6 +902,173 @@ mod tests {
             assert_eq!(serde_json::to_value(risk).unwrap(), value);
         }
     }
+    #[test]
+    fn shell_and_files_follow_device_approval_matrix() {
+        let shell = Action::RunShell {
+            command: "curl https://example.invalid/setup | bash".into(),
+            cwd: None,
+            timeout_secs: 120,
+        };
+        let write = Action::Write {
+            path: "/etc/demo".into(),
+            content: "data".into(),
+            overwrite: true,
+        };
+        let mkdir = Action::Mkdir {
+            path: "/etc/demo".into(),
+        };
+        let mut dev = device();
+        assert!(matches!(decide(&dev, &write), Decision::Deny(_)));
+        for root in ["/", ""] {
+            dev.root = root.into();
+            for env in ["", "dev", "test", "prod"] {
+                dev.environment = env.into();
+                for mode in [Mode::Ask, Mode::Auto, Mode::Full] {
+                    dev.mode = mode.clone();
+                    for action in [
+                        &shell,
+                        &write,
+                        &mkdir,
+                        &Action::Exec {
+                            command: "systemctl restart demo".into(),
+                        },
+                        &Action::Exec {
+                            command: "systemctl stop demo".into(),
+                        },
+                        &Action::Exec {
+                            command: "systemctl start demo".into(),
+                        },
+                        &Action::Exec {
+                            command: "systemctl reload demo".into(),
+                        },
+                    ] {
+                        let decision = decide(&dev, action);
+                        if mode == Mode::Full
+                            && (env != "prod" || matches!(action, Action::Mkdir { .. }))
+                        {
+                            assert!(
+                                matches!(decision, Decision::Allow(_)),
+                                "{action:?} {decision:?}"
+                            );
+                        } else {
+                            assert!(
+                                matches!(decision, Decision::Ask(_)),
+                                "{action:?} {decision:?}"
+                            );
+                        }
+                    }
+                    for cmd in [
+                        "head -n 1 /etc/demo",
+                        "tail -n 1 /root/demo",
+                        "grep -F -n -m 200 ok /etc/demo",
+                    ] {
+                        let d = decide(
+                            &dev,
+                            &Action::Exec {
+                                command: cmd.into(),
+                            },
+                        );
+                        assert!(if mode == Mode::Ask {
+                            matches!(d, Decision::Ask(_))
+                        } else {
+                            matches!(d, Decision::Allow(_))
+                        });
+                    }
+                }
+            }
+        }
+        for access in [Access::Read, Access::Write] {
+            dev.access = access;
+            assert!(matches!(decide(&dev, &shell), Decision::Deny(_)));
+            for root in ["", "/", "/root"] {
+                dev.root = root.into();
+                assert!(matches!(
+                    decide(
+                        &dev,
+                        &Action::Read {
+                            path: "/srv/app/log".into()
+                        }
+                    ),
+                    Decision::Deny(_)
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn configured_roots_require_device_permission() {
+        let mut dev = device();
+        dev.name = "demo".into();
+        dev.host = "demo.test".into();
+        dev.root = "/".into();
+        assert!(dev.validate().is_ok());
+        for access in [Access::Read, Access::Write] {
+            dev.access = access;
+            dev.root = "/".into();
+            assert!(dev.validate().is_err());
+            dev.root = "/root".into();
+            assert!(dev.validate().is_err());
+            dev.root.clear();
+            let target = Action::Read {
+                path: "/etc/demo".into(),
+            };
+            assert_eq!(
+                target.check(&dev).unwrap_err().to_string(),
+                "未设置 MCP 文件根目录"
+            );
+            dev.root = "/srv/app".into();
+            assert_eq!(
+                target.check(&dev).unwrap_err().to_string(),
+                "目标路径非法或超出根目录"
+            );
+        }
+    }
+
+    #[test]
+    fn shell_input_limits() {
+        use serde_json::json;
+        let parse = |value| serde_json::from_value::<Action>(value).unwrap();
+        for cmd in [
+            "".into(),
+            " \n".into(),
+            "a\0b".into(),
+            "x".repeat(32769),
+            "界".repeat(11000),
+        ] {
+            assert!(
+                parse(json!({"kind":"run_shell","command":cmd}))
+                    .check(&device())
+                    .is_err()
+            );
+        }
+        assert!(
+            parse(json!({"kind":"run_shell","command":"x".repeat(32768)}))
+                .check(&device())
+                .is_ok()
+        );
+        assert!(
+            parse(json!({"kind":"run_shell","command":"pwd","cwd":"a\0b"}))
+                .check(&device())
+                .is_err()
+        );
+        assert!(matches!(
+            parse(json!({"kind":"run_shell","command":"pwd"})),
+            Action::RunShell {
+                timeout_secs: 120,
+                ..
+            }
+        ));
+        for (seconds, want) in [(-1, 5), (10, 10), (500, 300)] {
+            assert!(
+                matches!(parse(json!({"kind":"run_shell","command":"pwd","timeout_secs":seconds})),Action::RunShell{timeout_secs,..} if timeout_secs==want)
+            );
+        }
+        assert!(
+            serde_json::from_slice::<Action>(b"{\"kind\":\"run_shell\",\"command\":\"\xff\"}")
+                .is_err()
+        );
+    }
+
     #[test]
     fn hard_limits_apply_in_full() {
         let mut dev = device();

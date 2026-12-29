@@ -128,3 +128,48 @@
 [data-tw] #modal:has(#policy) .formbody {
   max-height: calc(90vh / var(--scale, 1) - 124px);
 }
+
+[data-tw] #policy [name=root],
+[data-tw] .shell-preview pre {
+  font-family: var(--mono, monospace);
+}
+[data-tw] #root-help,
+[data-tw] .shell-preview {
+  font-size: var(--tw-font-body);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+[data-tw] .shell-preview pre {
+  white-space: pre-wrap;
+  color: var(--tw-ink-primary);
+  background: var(--tw-bg-input);
+  padding: 8px;
+  max-height: 12em;
+  overflow: auto;
+}
+[data-tw] #policy :is(button, input):focus-visible,
+[data-tw] #policy label:has(input[type=radio]:focus-visible) span {
+  outline: 2px solid var(--tw-border-focus);
+  outline-offset: 2px;
+}
+[data-tw].contrast #policy .tw-alert {
+  border-color: currentColor;
+}
+[data-tw] #root-presets[hidden] {
+  display: none;
+}
+
+[data-tw] #policy .policy-trial :is(select, input) {
+  min-width: 0;
+  width: auto;
+  font-family: var(--mono, monospace);
+}
+[data-tw] #policy .policy-trial input {
+  flex: 1 1 120px;
+}
+[data-tw] #policy .segment {
+  flex-wrap: wrap;
+}
+[data-tw] #policy .segment label {
+  min-width: max-content;
+}

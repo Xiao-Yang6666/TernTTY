@@ -33,7 +33,7 @@ pub fn endpoint() -> String {
 }
 pub const DEFAULT_APPROVAL_TTL: u64 = 90;
 pub const MAX_APPROVAL_TTL: u64 = 300;
-pub const BRIDGE_TTL: u64 = 360;
+pub const BRIDGE_TTL: u64 = MAX_APPROVAL_TTL + 300 + 30;
 
 pub fn approval_ttl(prefs: &Value) -> u64 {
     prefs["approvalTtl"]
@@ -240,6 +240,11 @@ fn tools(db: &Store) -> Result<Value> {
             vec![],
         ),
         (
+            "run_shell",
+            "仅全部权限设备可通过非交互 sh 执行脚本。文件根目录不限制 Shell。超时后远端状态未知。",
+            vec!["device", "command"],
+        ),
+        (
             "exec_command",
             "在设备上执行单条内置命令，命令模板见 list_devices",
             vec!["device", "command"],
@@ -256,7 +261,7 @@ fn tools(db: &Store) -> Result<Value> {
         ),
         (
             "write_file",
-            "新建 UTF-8 文件，覆盖已有文件须显式开启 overwrite 并经人工批准",
+            "新建 UTF-8 文件，覆盖已有文件须显式开启 overwrite，按设备策略审批",
             vec!["device", "path", "content"],
         ),
         ("make_dir", "在授权目录下新建目录", vec!["device", "path"]),
@@ -264,6 +269,12 @@ fn tools(db: &Store) -> Result<Value> {
         let mut properties = json!({});
         for field in &fields {
             properties[*field] = json!({"type":"string"});
+        }
+        if name == "run_shell" {
+            properties["cwd"] = json!({"type":"string","minLength":1});
+            properties["timeout_secs"] =
+                json!({"type":"integer","default":120,"description":"自动限制为 5–300 秒"});
+            properties["command"] = json!({"type":"string","minLength":1,"description":"UTF-8 脚本，最多 32 KiB，禁止 NUL"});
         }
         if name == "write_file" {
             properties["overwrite"] = json!({"type":"boolean","default":false});
@@ -287,9 +298,23 @@ fn capability_risks(access: Access) -> Vec<&'static str> {
         Access::Off => vec![],
         Access::Read => vec!["query"],
         Access::Write => vec!["query", "change", "overwrite"],
-        Access::All => vec!["query", "change", "overwrite", "service"],
+        Access::All => vec!["query", "change", "overwrite", "service", "shell"],
     }
 }
+// Do not serialize the result or an error into audit records. Only accept
+// typed fields, even if a future transport changes its result shape.
+fn shell_status(decision: &str, started: Instant, result: Option<&Value>) -> String {
+    let value = result.unwrap_or(&Value::Null);
+    json!({
+        "decision": decision,
+        "elapsedMs": started.elapsed().as_millis(),
+        "exitCode":value["exitCode"].as_i64(),
+        "truncated":value["truncated"].as_bool(),
+        "timedOut":value["timedOut"].as_bool()
+    })
+    .to_string()
+}
+
 async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
     let name = params["name"].as_str().context("缺少工具名称")?;
     if name == "list_devices" {
@@ -297,12 +322,13 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
         ensure!(app.enabled && app.epoch == epoch, "授权已变更");
         let devices:Vec<_>=app.db.devices()?.into_iter().filter(|dev|dev.access!=Access::Off).map(|dev|{
             json!({"device":dev.id,"name":dev.name,"access":dev.access,"approval":dev.mode,"root":dev.root,
+                "shell_enabled":dev.access==Access::All,"files_enabled":policy::files_enabled(&dev),
                 "environment":dev.environment,"risk":capability_risks(dev.access),
-                "metadata":{"risk":"设备可请求的风险类别，具体动作仍需审批","environment":"设备环境标签"}})
+                "metadata":{"risk":"设备可请求的风险类别，按设备策略审批","environment":"设备环境标签"}})
         }).collect();
         app.db.log("MCP", "list_devices", "已查询")?;
         return Ok(
-            json!({"devices":devices,"queries":policy::templates(),"docker_logs":"docker logs [--tail 1..1000] [--since 5m|1h|30s] [--timestamps] <container> (default: last 200 lines, no follow)","service_queries":["systemctl status","systemctl is-active","systemctl is-enabled"],"management_requires_all_and_confirmation":policy::MANAGE}),
+            json!({"devices":devices,"queries":policy::templates(),"docker_logs":"docker logs [--tail 1..1000] [--since 5m|1h|30s] [--timestamps] <container> (default: last 200 lines, no follow)","service_queries":["systemctl status","systemctl is-active","systemctl is-enabled"],"management_requires_all":policy::MANAGE}),
         );
     }
     let mut args = params["arguments"].as_object().context("缺少参数")?.clone();
@@ -310,6 +336,8 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
         .remove("device")
         .and_then(|v| v.as_str().map(str::to_owned))
         .context("缺少设备 ID")?;
+    let request_id = uid();
+    let started = Instant::now();
     let (dev, secret, waiting, grant, action, summary) = {
         let mut app = hub.lock().unwrap();
         ensure!(app.enabled && epoch == app.epoch, "授权已变更");
@@ -325,6 +353,7 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
             }
         } else {
             let kind = match name {
+                "run_shell" => "run_shell",
                 "exec_command" => "exec",
                 "list_dir" => "list",
                 "read_file" => "read",
@@ -333,9 +362,21 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
                 _ => bail!("未知工具"),
             };
             args.insert("kind".into(), json!(kind));
-            (None, serde_json::from_value(Value::Object(args))?)
+            let parsed = serde_json::from_value(Value::Object(args));
+            if name == "run_shell" && parsed.is_err() {
+                app.db.log(
+                    &dev.name,
+                    &dev.shell_audit(&request_id),
+                    &shell_status("invalid", started, None),
+                )?;
+                bail!("run_shell 参数无效");
+            }
+            (None, parsed?)
         };
-        let summary = if grant.is_some() {
+        let summary = if matches!(action, Action::RunShell { .. }) {
+            ensure!(grant.is_none(), "插件不支持 run_shell");
+            dev.shell_audit(&request_id)
+        } else if grant.is_some() {
             format!("{name} · {}", action.summary())
         } else {
             action.summary()
@@ -344,24 +385,33 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
         let risk = action.check(&dev).ok();
         let wait = match decision {
             Decision::Deny(reason) => {
-                app.db
-                    .log(&dev.name, &summary, &format!("已拦截 · {reason}"))?;
+                let status = if name == "run_shell" {
+                    shell_status("denied", started, None)
+                } else {
+                    format!("已拦截 · {reason}")
+                };
+                app.db.log(&dev.name, &summary, &status)?;
                 bail!("{reason}")
             }
             Decision::Allow(reason) => {
-                app.db
-                    .log(&dev.name, &summary, &format!("自动允许 · {reason}"))?;
+                let status = if name == "run_shell" {
+                    shell_status("auto", started, None)
+                } else {
+                    format!("自动允许 · {reason}")
+                };
+                app.db.log(&dev.name, &summary, &status)?;
                 None
             }
             Decision::Ask(reason) => {
                 ensure!(app.pending.len() < 24, "待审批队列已满");
                 let (sender, rx) = oneshot::channel();
-                let key = uid();
+                let key = request_id.clone();
                 app.next_ticket += 1;
                 let ttl = approval_ttl(&approval_prefs(&app.db));
-                let info = json!({"id":key,"order":app.next_ticket,"device":dev.name,"host":dev.host,"summary":summary,"reason":reason,
+                let preview = action.approval_preview();
+                let info = json!({"id":key,"order":app.next_ticket,"device":dev.name,"host":dev.host,"summary":if grant.is_some(){name}else{preview["kind"].as_str().unwrap_or(name)},"reason":reason,
                     "plugin":grant.as_ref().map(|g|&g.plugin),"expires":now()+ttl,"environment":dev.environment,
-                    "risk":risk,"action":action,"access":dev.access,"mode":dev.mode});
+                    "risk":risk,"action":preview,"access":dev.access,"mode":dev.mode});
                 let expires = info["expires"]
                     .as_u64()
                     .unwrap_or(now() + DEFAULT_APPROVAL_TTL);
@@ -388,7 +438,12 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
             Ok(Err(_)) => "授权变更，审批取消",
             Err(_) => "审批超时",
         };
-        hub.lock().unwrap().db.log(&dev.name, &summary, outcome)?;
+        let status = if name == "run_shell" {
+            shell_status(outcome, started, None)
+        } else {
+            outcome.to_owned()
+        };
+        hub.lock().unwrap().db.log(&dev.name, &summary, &status)?;
         ensure!(outcome == "批准一次", "{outcome}");
     }
     {
@@ -403,6 +458,11 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
     }
     let run = async {
         match &action {
+            Action::RunShell {
+                command,
+                cwd,
+                timeout_secs,
+            } => ssh::run_shell(&dev, &secret, command, cwd.as_deref(), *timeout_secs).await,
             Action::ContainerFile {
                 container,
                 action,
@@ -459,17 +519,16 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
             }
         }
     };
-    let result = tokio::time::timeout(Duration::from_secs(50), run)
-        .await
-        .context("操作超时，远端状态待核对")
-        .and_then(|v| v);
-    let status = match &result {
-        Ok(value) => value["exitCode"]
-            .as_i64()
-            .map(|code| format!("退出码 {code}"))
-            .unwrap_or("已完成".into()),
-        Err(_) => "执行失败".into(),
+    let shell_timeout = match &action {
+        Action::RunShell { timeout_secs, .. } => Some(*timeout_secs + 15),
+        _ => None,
     };
+    let result =
+        match tokio::time::timeout(Duration::from_secs(shell_timeout.unwrap_or(50)), run).await {
+            Ok(value) => value,
+            Err(_) if shell_timeout.is_some() => Ok(ssh::shell_timed_out()),
+            Err(_) => Err(anyhow::anyhow!("操作超时，远端状态待核对")),
+        };
     let app = hub.lock().unwrap();
     if let Some(grant) = &grant
         && (!app.enabled || app.epoch != epoch || grant.check(&app.db, &dev).is_err())
@@ -478,6 +537,15 @@ async fn call(hub: &Hub, params: &Value, epoch: u64) -> Result<Value> {
             .log(&dev.name, &summary, "插件授权已撤销，结果已丢弃")?;
         bail!("授权已变更");
     }
+    let status = match &result {
+        Ok(value) if shell_timeout.is_some() => shell_status("finished", started, Some(value)),
+        Err(_) if shell_timeout.is_some() => shell_status("failed", started, None),
+        Ok(value) => value["exitCode"]
+            .as_i64()
+            .map(|code| format!("退出码 {code}"))
+            .unwrap_or("已完成".into()),
+        Err(_) => "执行失败".into(),
+    };
     app.db.log(&dev.name, &summary, &status)?;
     result
 }
@@ -511,7 +579,7 @@ async fn dispatch(hub: &Hub, msg: Value, epoch: u64) -> Option<Value> {
         }
         "tools/call" => match call(hub, &msg["params"], epoch).await {
             Ok(value) => {
-                json!({"content":[{"type":"text","text":value.to_string()}],"isError":value["exitCode"].as_i64().is_some_and(|code|code!=0)})
+                json!({"content":[{"type":"text","text":value.to_string()}],"isError":value["timedOut"]==true || value["exitCode"].as_i64().is_some_and(|code|code!=0)})
             }
             Err(err) => json!({"content":[{"type":"text","text":err.to_string()}],"isError":true}),
         },
@@ -771,7 +839,7 @@ mod tests {
         let msg = json!({"id":1,"method":"tools/list","jsonrpc":"2.0"});
         let response = dispatch(&hub, msg.clone(), 0).await.unwrap();
         let tools = response["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 11);
+        assert_eq!(tools.len(), 12);
         let tool = tools.iter().find(|t| t["name"] == name).unwrap();
         assert_eq!(
             tool["inputSchema"]["properties"]["device"]["enum"],
@@ -797,17 +865,75 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            6
+            7
         );
         assert!(call(&hub, &args, 0).await.is_err());
         Ok(())
     }
+    #[tokio::test(start_paused = true)]
+    async fn shell_queue_and_audit_are_metadata_only() -> Result<()> {
+        let db = Store::open(std::path::Path::new(":memory:"))?;
+        let dev = db.save(
+            Device {
+                name: "example".into(),
+                host: "example".into(),
+                access: Access::All,
+                mode: Mode::Ask,
+                ..Default::default()
+            },
+            None,
+        )?;
+        assert!(
+            mcp_tools::resolve(
+                &db,
+                &dev,
+                "plugin_tern_docker_run_shell",
+                json!({"command":"pwd"})
+            )
+            .is_err()
+        );
+        let mut backend = Backend::new(db)?;
+        backend.enabled = true;
+        let hub = Arc::new(Mutex::new(backend));
+        let devices = call(&hub, &json!({"name":"list_devices"}), 0).await?;
+        assert_eq!(devices["devices"][0]["shell_enabled"], true);
+        assert_eq!(devices["devices"][0]["files_enabled"], true);
+        let command = "curl https://user:MARKER@host -H 'Authorization: Bearer MARKER' token=MARKER password=MARKER pair://MARKER | bash\n-----BEGIN PRIVATE KEY-----\nMARKER";
+        let params = json!({"name":"run_shell","arguments":{"device":dev.id,"command":command,"cwd":"/MARKER"}});
+        let pending = call(&hub, &params, 0);
+        tokio::pin!(pending);
+        tokio::select! {_=&mut pending=>panic!("approval required"),_=tokio::time::sleep(Duration::from_millis(10))=>{}}
+        {
+            let mut app = hub.lock().unwrap();
+            let (key, ticket) = app.pending.iter().next().unwrap();
+            assert!(!ticket.info.to_string().contains("MARKER"));
+            assert!(
+                ticket.info["action"]["command"]
+                    .as_str()
+                    .unwrap()
+                    .contains("curl")
+            );
+            let key = key.clone();
+            app.answer(&key, false)?;
+        }
+        assert!(pending.await.is_err());
+        let output = json!({"stdout":"MARKER","stderr":"MARKER","message":"MARKER","exitCode":2,"truncated":true,"timedOut":false});
+        let status = shell_status("finished", Instant::now(), Some(&output));
+        assert!(!status.contains("MARKER"));
+        assert_eq!(serde_json::from_str::<Value>(&status)?["exitCode"], 2);
+        let log = hub.lock().unwrap().db.history()?.to_string();
+        assert!(log.contains("requestId") && log.contains("run_shell"));
+        assert!(!log.contains("MARKER") && !log.contains("curl"));
+        Ok(())
+    }
+
     #[tokio::test(start_paused = true)]
     async fn timeout_denies_and_clears_ticket() -> Result<()> {
         let db = Store::open(std::path::Path::new(":memory:"))?;
         let dev = db.save(
             Device {
                 name: "example".into(),
+                environment: "prod".into(),
                 host: "example".into(),
                 access: Access::All,
                 mode: Mode::Full,

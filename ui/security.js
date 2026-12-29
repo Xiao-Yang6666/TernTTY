@@ -31,37 +31,46 @@ export function approvalTtl() {
   const value = app.prefs.approvalTtl;
   return Number.isInteger(value) && value >= 30 && value <= 300 ? value : 90;
 }
+const shellHelp = '全部权限开放自定义 Shell（run_shell）。文件根目录留空或填 / 即可访问全盘。指定子目录只限制文件工具，无法限制 Shell。';
+const trustHelp = '完全信任会自动执行非生产设备（含未标环境）的所有授权操作。生产设备执行 Shell、覆盖文件或变更服务仍需确认。';
+
 export function editPolicy(dev) {
   const selected = new Set(dev.allow);
   const template = app.allow || [];
   const currentUiAccess = dev.ui_access || 'write';
   dialog(
-    '设备权限 · ' + dev.name,
+    t('设备权限') + ' · ' + dev.name,
     `
     <section class="formsection" id="policy">
       <div class="policy-group">
-        <div class="line"><strong>页面手动权限</strong><small class="push">本机桌面界面 · 与 MCP 隔离</small></div>
-        <label>页面操作级别</label>${segmented('ui_access', currentUiAccess, uiAccess)}
+        <div class="line"><strong>${t('页面手动权限')}</strong><small class="push">${t('本机桌面界面 · 与 MCP 隔离')}</small></div>
+        <label>${t('页面操作级别')}</label>${segmented('ui_access', currentUiAccess, uiAccess)}
         <small id="ui-access-help"></small>
       </div>
       <div class="policy-group">
-        <div class="line"><strong>MCP 智能体权限</strong><small class="push">仅约束外部 AI / MCP 调用</small></div>
-        <label>MCP 访问级别</label>${segmented('access', dev.access, access)}
-        <label>审批模式</label>${segmented('mode', dev.mode, modes)}
+        <div class="line"><strong>${t('MCP 智能体权限')}</strong><small class="push">${t('仅约束外部 AI / MCP 调用')}</small></div>
+        <label>${t('MCP 访问级别')}</label>${segmented('access', dev.access, access)}
+        <label>${t('审批模式')}</label>${segmented('mode', dev.mode, modes)}
         <small id="mode-help"></small>
-        ${field('MCP 文件根目录', 'root', dev.root, '如 /srv/app，留空关闭文件工具')}
-        <details><summary>内置命令 · 自动允许清单</summary><p>帮我审批模式下，勾选的查询自动执行，其余查询逐次确认。留空使用全部内置查询。Docker 日志可能包含敏感信息，默认取末尾 200 行，支持 --tail 1–1000、--since 5m 和 --timestamps。</p>
+        ${field('MCP 文件根目录', 'root', dev.root, '/srv/app')}
+        <div id="root-help" role="status"></div>
+        <div id="root-presets" class="line"><small>${t('选择子目录')}</small>
+          ${['/srv/app', '/opt/app', '/var/www/app'].map(path => `<button type="button" class="btn tw-mono" translate="no" data-root="${path}">${path}</button>`).join('')}
+        </div>
+        <details><summary>${t('内置命令 · 自动允许清单')}</summary><p>${t('帮我审批模式下，勾选的查询自动执行，其余查询逐次确认。留空使用全部内置查询。Docker 日志可能包含敏感信息，默认取末尾 200 行，支持 --tail 1–1000、--since 5m 和 --timestamps。')}</p>
           <div class="templates">${template.map((cmd) => `<label class="check"><input type="checkbox" name="allow" value="${esc(cmd)}" ${selected.has(cmd) ? 'checked' : ''}>${esc(cmd)}</label>`).join('')}</div></details>
-        <label>MCP 规则试算 · 仅预览</label>
-        <div class="line"><input id="sample" value="uptime">${btn('try', 'Play', '试算', '试算')}</div><small id="verdict"></small>
+        <label>${t('MCP 规则试算 · 仅预览')}</label>
+        <div class="line policy-trial">
+          <select id="sample-tool" aria-label="${t('试算工具')}" translate="no"><option value="exec">exec_command</option><option value="run_shell">run_shell</option></select>
+          <input id="sample" autocomplete="off" value="uptime">${btn('try', 'Play', '试算', '试算')}</div><small id="verdict"></small>
       </div>
     </section>
   `,
-    '保存权限',
+    t('保存权限'),
     async (form) => {
       await call('save', { device: collect(form) });
       await reload();
-      toast('已保存设备权限');
+      toast(t('已保存设备权限'));
     },
     true,
   );
@@ -77,30 +86,49 @@ export function editPolicy(dev) {
   }
   const help = () => {
     const form = new FormData($('form', modal));
-    $('#ui-access-help').textContent = {
+    $('#ui-access-help').textContent = t({
       read: '本机页面及已安装插件仅允许只读查看，禁止执行写入、启停等变更操作。',
       write: '允许在本机页面手动执行读写与状态变更操作（高风险操作执行前仍需确认）。',
       all: '开放全部页面手动能力，允许已安装插件在单独授权后使用交互式终端等高级功能。',
-    }[form.get('ui_access')];
+    }[form.get('ui_access')]);
+    const level = form.get('access');
+    const root = form.get('root').trim();
+    const restricted = level === 'read' || level === 'write';
+    const warning = restricted && (!root || root === '/' || root === '/root');
+    const hint = $('#root-help');
+    hint.classList.toggle('tw-alert', warning || level === 'all');
+    hint.hidden = level === 'off';
+    hint.textContent = t(level === 'all' ? shellHelp : warning
+      ? '请指定有效子目录。未设置 MCP 文件根目录时，文件工具与 head、tail、grep 不可用。'
+      : '文件工具仅能访问指定子目录。');
+    $('#root-presets').hidden = !restricted;
     $('#mode-help').textContent = {
-      full: '即使完全访问也受设备 MCP 权限、授权路径和命令模板限制。覆盖文件和服务变更始终确认。',
-      ask: '每次操作均需本人批准一次，' + approvalTtl() + ' 秒未处理自动拒绝。',
-      auto: '自动允许内置查询。写入、服务变更和未自动允许的查询由你确认。',
+      full: t(trustHelp),
+      ask: t('每次操作须确认，超时自动拒绝。') + ' ' + approvalTtl() + ' s',
+      auto: t('自动允许清单内的查询。执行 Shell、写入或变更服务需要确认。'),
     }[form.get('mode')];
     $('#verdict').textContent = '';
   };
+  for (const button of $$('[data-root]', modal)) {
+    button.onclick = () => {
+      const input = $('[name=root]', modal);
+      input.value = button.dataset.root;
+      input.focus();
+      help();
+    };
+  }
   $('form', modal).oninput = help;
   help();
   $('[data-act=try]', modal).onclick = () =>
     run(async () => {
       const verdict = await call('permission', {
         device: collect(new FormData($('form', modal))),
-        action: { kind: 'exec', command: $('#sample').value },
+        action: { kind: $('#sample-tool').value, command: $('#sample').value },
       });
       $('#verdict').textContent =
-        { deny: '拦截', ask: '需确认', allow: '自动允许' }[verdict.decision] +
+        t({ deny: '拦截', ask: '需确认', allow: '自动允许' }[verdict.decision]) +
         ' · ' +
-        verdict.reason;
+        t(verdict.reason) + (verdict.preview ? ' · ' + verdict.preview : '');
     });
   $('#sample').onkeydown = (e) => {
     if (e.key === 'Enter') {
@@ -250,9 +278,9 @@ export async function securityContent() {
     $('#mcp-token', el)?.addEventListener('focus', (e) => e.target.select());
     hideMcpToken();
   } else if (app.security === 'policy') {
-    el.innerHTML = `<div class="block"><h3>设备权限始终优先</h3><p>即使智能体选择完全访问，也只可使用本机开放的内置命令和文件工具。系统管理、脚本和复合命令默认拦截。人工终端独立使用。</p>
+    el.innerHTML = `<div class="block"><h3>设备权限始终优先</h3><p>${t(shellHelp)}</p><p>${t(trustHelp)}</p>
       <details><summary>查看全部内置命令</summary><p>只读查询</p><div class="chips">${[...app.allow, 'systemctl status/is-active/is-enabled <服务名>'].map((cmd) => `<code>${esc(cmd)}</code>`).join('')}</div>
-      <p>服务变更 · 全部权限并确认一次</p><div class="chips">${app.manage.map((cmd) => `<code>${esc(cmd)} &lt;服务名&gt;</code>`).join('')}</div></details></div>
+      <p>${t('服务变更 · 需要全部权限')}</p><div class="chips">${app.manage.map((cmd) => `<code>${esc(cmd)} &lt;服务名&gt;</code>`).join('')}</div></details></div>
       <p class="padded">单台设备的权限和命令试算位于首页设备行的「设备权限」。</p>`;
   } else {
     const logs = await call('audit');
@@ -326,10 +354,10 @@ export async function securityAction(action, id) {
     }
   }
 }
-const riskNames = { query: '只读查询', change: '写入变更', service: '服务变更', overwrite: '覆盖文件' };
+const riskNames = { shell: '自定义 Shell', query: '只读查询', change: '写入变更', service: '服务变更', overwrite: '覆盖文件' };
 const environmentNames = { dev: '开发', test: '测试', prod: '生产' };
 const riskName = (item, compact = false) => Object.hasOwn(riskNames, item.risk)
-  ? riskNames[item.risk] : compact ? '风险未知' : '风险未知，请仔细核对';
+  ? t(riskNames[item.risk]) : compact ? '风险未知' : '风险未知，请仔细核对';
 const environmentName = (item) => Object.hasOwn(environmentNames, item.environment)
   ? environmentNames[item.environment] : '环境未标记';
 const remaining = (expires) =>
@@ -347,12 +375,16 @@ const queueIsOpen = () =>
 function approvalCard(item) {
   const prod = item.environment === 'prod';
   return `<section class="approval" data-id="${esc(item.id)}" tabindex="-1">
-      <div class="line approval-meta"><strong>${esc(item.device)}</strong>${environmentBadge(item) || '<small>环境未标记</small>'}
+      <div class="line approval-meta"><strong>${esc(item.device)}</strong>${environmentBadge(item) || `<small>${t('环境未标记')}</small>`}
         <small class="approval-risk" title="${riskName(item)}">${riskName(item, true)}</small><small class="push approval-expiry" data-expiry="${esc(item.expires)}"></small></div>
-      <small><span class="tw-mono" translate="no">${esc(safeEndpoint(item.host) || '地址不可用')}</span> · MCP · ${access[item.access] || '权限未知'} · ${modes[item.mode] || '模式未知'}</small>
-      ${prod ? '<p class="approval-prod-warning"><strong>生产环境</strong> · 批准前请核对设备、操作与影响。</p>' : ''}
-      <details><summary>查看请求原文</summary><div></div></details>
-      ${prod ? '<label class="check"><input type="checkbox" data-confirm-production>我已核对生产设备与操作影响</label>' : ''}
+      <small><span class="tw-mono" translate="no">${esc(safeEndpoint(item.host) || '地址不可用')}</span> · MCP · ${t(access[item.access] || '权限未知')} · ${t(modes[item.mode] || '模式未知')}</small>
+      ${prod ? `<p class="approval-prod-warning"><strong>${t('生产环境')}</strong> · ${t('批准前请核对设备、操作与影响。')}</p>` : ''}
+      ${item.action?.kind === 'run_shell' ? `<div class="shell-preview">
+        <strong>${t('脱敏预览')} · run_shell · ${esc(item.action.timeout_secs)} s</strong>
+        <pre translate="no">${esc(item.action.command)}</pre>
+        <small>${t('参数已隐藏。仅在了解脚本来源和影响时批准。')}</small>
+      </div>` : `<details><summary>${t('脱敏预览')}</summary><div></div></details>`}
+      ${prod ? `<label class="check"><input type="checkbox" data-confirm-production>${t('我已核对生产设备与操作影响')}</label>` : ''}
       <div class="line">${btn('reject', 'X', '拒绝', '拒绝')}${btn('approve', 'Check', '批准一次', '批准一次', prod ? 'danger approval-prod-button' : '')}</div>
     </section>`;
 }
@@ -388,7 +420,7 @@ export function queuePanel() {
   for (const card of $$('.approval', queueRoot)) {
     const item = items.get(card.dataset.id);
     const details = $('details', card);
-    details.ontoggle = () => {
+    if (details) details.ontoggle = () => {
       const body = $('div', details);
       if (!details.open) return body.replaceChildren();
       const action = item.action?.action || item.action;
