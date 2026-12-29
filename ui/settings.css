@@ -1,0 +1,122 @@
+[data-tw] .settings-page > .subtabs {
+  gap: 4px;
+  padding: 0 0 8px;
+  margin-bottom: 16px;
+  border-bottom: var(--tw-hairline);
+  border-radius: 0;
+  background: transparent;
+}
+[data-tw] .settings-page > .subtabs .btn {
+  color: var(--tw-ink-secondary);
+  font-size: var(--tw-font-control);
+  border-radius: var(--tw-radius-control);
+  box-shadow: none;
+}
+[data-tw] .settings-page > .subtabs .btn:hover {
+  background: var(--tw-bg-hover);
+}
+[data-tw] .settings-page > .subtabs .btn.on {
+  color: var(--tw-accent-text);
+  background: var(--tw-selected-row);
+  font-weight: 600;
+}
+[data-tw] .settings-page > .page-title {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+[data-tw] .settings-page > .page-title h1 {
+  font-size: var(--tw-font-title);
+}
+[data-tw] #home:has(.settings-page:not([data-section='general'], [data-section='commands'])) {
+  background: var(--tw-bg-canvas);
+}
+[data-tw] .settings-page:not([data-section='general'], [data-section='commands']),
+[data-tw] :is(.queue, #plugin-window, #tool-panel, #extension-float, #docker-body) {
+  --text: var(--tw-ink-primary);
+  --muted: var(--tw-ink-tertiary);
+  --subtle: var(--tw-ink-secondary);
+  --control: var(--tw-bg-surface);
+  --red: var(--tw-status-danger);
+  --accent: var(--tw-accent-text);
+  color: var(--tw-ink-primary);
+  font-size: var(--tw-font-body);
+  overflow-wrap: anywhere;
+}
+[data-tw] .settings-page :is(#setting-search, #filter-log),
+[data-tw] :is(#backup, #appearance, #extensions, #tool-panel, #docker-body, .mcp-access)
+  :is(select, input:not([type='radio'], [type='checkbox'])) {
+  min-width: 0;
+  max-width: 100%;
+  height: var(--tw-control-height);
+  padding: 4px 8px;
+  border: 1px solid var(--tw-border-control);
+  border-radius: var(--tw-radius-control);
+  color: var(--tw-ink-primary);
+  background: var(--tw-bg-input);
+  font-size: var(--tw-font-control);
+}
+[data-tw] .settings-page #setting-search {
+  flex: 1 1 160px;
+  max-width: 240px;
+  margin-left: 8px;
+}
+[data-tw] :where(.settings-page:not([data-section='general'], [data-section='commands']) #security-content,
+  #extension-float, #tool-panel, .queue, .docker) .btn {
+  height: var(--tw-control-height);
+  border-radius: var(--tw-radius-control);
+  border-color: var(--tw-border-control);
+  font-size: var(--tw-font-control);
+  box-shadow: none;
+}
+[data-tw] :where(.settings-page:not([data-section='general'], [data-section='commands']) #security-content,
+  #extension-float, #tool-panel, .queue, .docker) .btn:not(.danger, .primary, .text):enabled:hover {
+  background: var(--tw-bg-hover);
+}
+[data-tw] :is(#backup, .backup-lock, .mcp-access, #tool-panel) .btn.primary {
+  background: var(--tw-accent);
+  color: var(--tw-accent-ink);
+  border-color: transparent;
+}
+[data-tw] :is(#backup, .backup-lock, .mcp-access, #tool-panel) .btn.primary:enabled:hover {
+  background: var(--tw-accent-hover);
+}
+[data-tw] .settings-page:is([data-section='connect'], [data-section='audit'], [data-section='policy']) .block {
+  padding: 4px 0 16px;
+  gap: 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+[data-tw] .settings-page:is([data-section='policy'], [data-section='audit']) :is(.log, .chips) code {
+  padding: 0;
+  background: transparent;
+  color: var(--tw-ink-primary);
+  border-radius: 0;
+  font: var(--tw-font-control)/1.5 var(--mono);
+  user-select: text;
+}
+[data-tw] .settings-page[data-section='policy'] .chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 8px 16px;
+  padding: 8px 0;
+}
+[data-tw] #logs .log {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+  min-height: 0;
+  padding: 12px 0;
+}
+[data-tw] #logs .log small {
+  max-width: none;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-tw] :is(.settings-page > .page-title, .queue, #policy, #plugin-rail, #tool-panel, .docker,
+  #backup, #appearance, #extensions) :is(button, input, summary, select):focus-visible {
+  outline: 2px solid var(--tw-border-focus);
+}
+[data-tw] :is(.settings-page, #extension-float, .queue, #tool-panel, .docker)
+  :is(.btn, .icon):disabled {
+  cursor: not-allowed;
+}

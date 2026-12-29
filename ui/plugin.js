@@ -1,22 +1,26 @@
 import { invoke } from '@tauri-apps/api/core';
-import { $, esc, confirmAction, modal, toast } from './common.js';
+import { $, applyWorkbench, esc, confirmAction, modal, toast } from './common.js';
 import { validatePack, contrast } from './extension-api.js';
 import themes from './themes.json';
 import './style.css';
 import './appearance.css';
+import './settings.css';
 import './tools.css';
 import { dockerPanel } from './docker.js';
 import { result } from './tool-view.js';
 
 const root = $('#plugin-window');
-function applyTheme(theme, auto = false) {
+function applyTheme(theme, auto, highContrast, scale) {
   const pack =
     typeof theme === 'object' && theme
       ? validatePack(theme)
       : themes.find((t) => t.id === theme) || themes[0];
   const el = document.documentElement;
-  el.dataset.mode = pack.mode;
-  el.style.colorScheme = pack.mode;
+  if (pack.kind !== 'theme') return;
+  applyWorkbench(pack, !!highContrast);
+  const zoom = [90, 100, 110, 125, 150].includes(scale) ? scale / 100 : 1;
+  el.style.zoom = String(zoom);
+  el.style.setProperty('--scale', zoom);
   for (const [key, value] of Object.entries(pack.ui)) el.style.setProperty('--' + key, value);
   el.style.setProperty(
     '--ink',
@@ -36,6 +40,7 @@ function standard(ctx) {
   const output = $('#window-result'),
     button = $('#tool-run');
   const draw = () => {
+    output.setAttribute('aria-busy', String(!!state.busy));
     output.innerHTML =
       (state.error ? `<p class="tool-warn">${esc(state.error)}</p>` : '') + result(tool, state);
     const path = $('#scan-path');
@@ -99,9 +104,20 @@ async function start() {
           : ctx.lightTheme || 'tern.paper'
         : ctx.theme,
       ctx.followSystem,
+      ctx.highContrast,
+      ctx.scale,
     );
   if (ctx.followSystem) dark.addEventListener('change', sync);
   sync();
+  if (globalThis.BroadcastChannel) {
+    const channel = new BroadcastChannel('tern-appearance');
+    channel.onmessage = ({ data }) => {
+      if (!data?.theme) return;
+      dark.removeEventListener('change', sync);
+      applyTheme(data.theme, data.followSystem, data.highContrast, data.scale);
+    };
+    channel.postMessage('ready');
+  }
   if (ctx.tool.capability === 'docker.containers') dockerPanel(root, ctx);
   else standard(ctx);
 }

@@ -6,14 +6,14 @@ const rows = (items) =>
   (items || [])
     .map(
       ([a, b]) =>
-        `<div class="tool-source"><span>${esc(a)}</span><span>${esc(typeof b === 'number' ? time(b) : b)}</span></div>`,
+        `<div class="tool-source"><span>${esc(a)}</span><span class="tw-mono" translate="no">${esc(typeof b === 'number' ? time(b) : b)}</span></div>`,
     )
     .join('');
 export function result(t, s, directory = '') {
   const v = s.view;
   if (!v) return `<section><p>${esc(t.description)}</p></section>`;
-  return `<section><strong>${esc(v.headline)}</strong>
- <small>${t.capability === 'events.read' ? '近 ' + s.range + ' 小时 · ' : ''}${esc(time(s.at))}${s.resultPath ? ' · ' + esc(s.resultPath) : ''}</small>
+  return `<section aria-label="运行结果"><strong>${esc(v.headline)}</strong>
+ <small class="tw-mono">${t.capability === 'events.read' ? '近 ' + s.range + ' 小时 · ' : ''}${esc(time(s.at))}${s.resultPath ? ' · ' + esc(s.resultPath) : ''}</small>
  ${(v.alerts || []).map(alertRow).join('')}
  ${rows(v.rows)}
  ${(v.notes || [])

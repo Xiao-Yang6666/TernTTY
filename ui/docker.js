@@ -17,7 +17,7 @@ export function dockerPanel(
       <button class="icon narrow" id="docker-dismiss" title="收起列表">${icon('X')}</button></div>
       <div id="docker-prefs" hidden><label><input type="checkbox" id="docker-group" checked> Compose 分组</label><label><input type="checkbox" id="docker-resources"> CPU 和内存</label><label>刷新<select id="docker-interval" aria-label="容器刷新间隔"><option value="0">手动</option><option value="5">5 秒</option><option value="15">15 秒</option><option value="30">30 秒</option></select></label></div>
       <div id="docker-states" role="group" aria-label="容器状态"></div>
-      <div id="containers"></div></aside>
+      <div id="containers" role="group" aria-label="容器列表"></div></aside>
     <section>
       <div id="docker-meta"></div>
       <div id="docker-summary" role="status"></div>
@@ -242,7 +242,7 @@ export function dockerPanel(
               : items
                   .map(
                     (c) =>
-                      `<button data-container="${esc(c.id)}" title="${esc([c.name, c.status, c.image, c.service, usage.get(c.id)?.memory].filter(Boolean).join(' · '))}" aria-pressed="${c.id === current?.id}"><strong><i class="dot ${c.state === 'running' ? 'live' : ''}"></i>${esc(c.name)}</strong><small>${detail(c)}</small>${trend(c.id)}<em>${c.state !== 'running' ? esc(stateName(c)) : ''}${favorites.has(c.name) ? icon('Star', 12) : ''}</em></button>`,
+                      `<button data-container="${esc(c.id)}" title="${esc([c.name, c.status, c.image, c.service, usage.get(c.id)?.memory].filter(Boolean).join(' · '))}" aria-pressed="${c.id === current?.id}"><strong><i class="dot ${c.state === 'running' ? 'live' : ''}"></i>${esc(c.name)}</strong><small>${detail(c)}</small>${trend(c.id)}<em>${esc(stateName(c))}${favorites.has(c.name) ? icon('Star', 12) : ''}</em></button>`,
                   )
                   .join(''))
           );
@@ -467,7 +467,7 @@ export function dockerPanel(
       .filter((k) => k !== current.id)
       .map((k) => entries.find((c) => c.id === k))
       .filter(Boolean);
-    side.innerHTML = `<div class="line"><select aria-label="对比容器">${choices.map((c) => `<option value="${esc(c.id)}" ${c.id === comparison ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select><button class="icon" title="刷新对比日志">${icon('RefreshCw', 14)}</button></div><pre></pre>`;
+    side.innerHTML = `<div class="line"><select aria-label="对比容器">${choices.map((c) => `<option value="${esc(c.id)}" ${c.id === comparison ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select><button class="icon" title="刷新对比日志">${icon('RefreshCw', 14)}</button></div><pre tabindex="0" aria-label="对比日志" translate="no"></pre>`;
     slot.append(side);
     side.querySelector('select').onchange = (e) => {
       comparison = e.target.value;
@@ -644,7 +644,7 @@ function createLogView(current, query, stream, desktop) {
          <select id="log-context" aria-label="匹配行上下文"><option value="0">仅匹配行</option><option value="3">上下文 ±3</option><option value="10">上下文 ±10</option><option value="20">上下文 ±20</option></select>
          <button class="btn" id="log-run">搜索</button><button class="btn" id="log-stats">统计</button>
        </div>
-       <pre id="docker-log" tabindex="0"></pre>
+       <pre id="docker-log" tabindex="0" aria-label="容器日志" translate="no"></pre>
        <button id="log-new" hidden></button>
        <small role="status" id="docker-status"></small>`;
   let stamp = '',
@@ -843,6 +843,7 @@ function createLogView(current, query, stream, desktop) {
     );
   }
   function drawMatches(q, match) {
+    output.setAttribute('aria-label', '容器日志');
     matched = match;
     index = 0;
     $('#log-position').textContent = match.length ? '1 / ' + match.length : '0 / 0';
@@ -899,6 +900,7 @@ function createLogView(current, query, stream, desktop) {
       cap +
       limited;
     status.classList.toggle('partial', !!data.truncated);
+    output.setAttribute('aria-label', summary ? '日志摘要' : '日志搜索与上下文');
     if (summary) {
       const counts = ['ERROR', 'FATAL', 'WARN', 'INFO', 'DEBUG', 'OTHER'].map(
         (k) =>
