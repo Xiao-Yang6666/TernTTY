@@ -322,9 +322,29 @@ function launcher() {
   modal.showModal();
   search.focus();
 }
+// Keep the original 21 flight paths. The theme supplies the ink at paint time.
+const flightLines = Array.from(
+  { length: 21 },
+  (_, i) =>
+    `<path d="M0 ${49 + i * 0.7} C100 ${47 - i * 1.6} 142 ${98 - i * 1.1} 238 ${46 - i * 0.75} S340 ${4 + i * 4} 460 ${31 + i * 1.6}"/>`,
+).join('');
 function workspace() {
   return `<div class="launch">
-    <h1>TernTTY</h1>
+    <div class="wordmark">
+      <img src="terntty.png" width="40" height="40" alt="">
+      <h1 translate="no">TernTTY</h1>
+      <svg class="flight" aria-hidden="true" viewBox="0 0 460 92" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="flight-ink" gradientUnits="userSpaceOnUse" x2="460">
+            <stop stop-color="var(--tw-status-info)"/>
+            <stop offset=".45" stop-color="var(--tw-accent-text)"/>
+            <stop offset="1" stop-color="var(--tw-accent)"/>
+          </linearGradient>
+        </defs>
+        <g id="flight-lines" stroke="url(#flight-ink)">${flightLines}</g>
+        <use href="#flight-lines"/>
+      </svg>
+    </div>
     <form id="quick" class="searchbox">${icon('Search', 18)}
     <input maxlength="512" id="search-dev" placeholder="${t('搜索设备、分组或输入 user@host:port')}" aria-label="搜索或连接" autocomplete="off" spellcheck="false">
     <kbd>${app.platform === 'macos' ? '⌘ K' : 'Ctrl K'}</kbd><button title="连接" aria-label="连接">${icon('CornerDownLeft')}</button></form>

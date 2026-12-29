@@ -68,15 +68,68 @@
 }
 #home .launch {
   width: min(820px, 92%);
-  padding: clamp(16px, 5vh, 48px) 0 24px;
+  padding: clamp(12px, 3vh, 36px) 0 24px;
   color: var(--tw-ink-primary);
   container-type: inline-size;
 }
-#home .launch h1 {
-  font-size: var(--tw-font-title);
-  line-height: 22px;
-  font-weight: 600;
+#home .launch .wordmark {
+  height: 64px;
   margin: 0 0 12px;
+}
+#home .launch .wordmark img {
+  width: 40px;
+  height: 40px;
+  filter: none;
+}
+#home .launch .wordmark h1 {
+  font-size: 24px;
+  line-height: 30px;
+  letter-spacing: -0.6px;
+  margin: 0;
+}
+#home .launch .flight {
+  height: 84px;
+  margin-left: 16px;
+  opacity: 0.42;
+  pointer-events: none;
+}
+#home .launch .flight use {
+  opacity: 0;
+}
+[data-mode='light'] #home .launch .flight {
+  opacity: 0.34;
+}
+.contrast #home .launch .wordmark .flight {
+  opacity: 0.48;
+}
+@container (max-width: 580px) {
+  #home .launch .wordmark {
+    height: 48px;
+    gap: 8px;
+  }
+  #home .launch .wordmark img {
+    width: 32px;
+    height: 32px;
+  }
+  #home .launch .wordmark h1 {
+    font-size: 20px;
+  }
+  #home .launch .flight {
+    height: 60px;
+    margin-left: 4px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.contrast) #home .launch .flight use {
+    mask-image: linear-gradient(100deg, transparent 38%, black 50%, transparent 62%);
+    mask-size: 300% 100%;
+    animation: flight-sweep 2.4s ease-out;
+  }
+  @keyframes flight-sweep {
+    from { mask-position: 100% 0; }
+    15%, 85% { opacity: 0.8; }
+    to { mask-position: 0 0; }
+  }
 }
 #home .launch #quick,
 #modal.launcher .pick-body:not(.palette) .searchbox {
