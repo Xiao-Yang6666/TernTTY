@@ -32,7 +32,7 @@
   --stroke: color-mix(in srgb, var(--text) 55%, transparent) !important;
 }
 :root.contrast :focus-visible {
-  outline: 2px solid var(--accent) !important;
+  outline: 2px solid var(--tw-border-focus, var(--accent)) !important;
   outline-offset: -2px;
 }
 [hidden] {
@@ -211,7 +211,6 @@ button:hover {
 .icon:enabled:active,
 .scheme-choices button:active,
 .device-switch button:active {
-  transform: translateY(1px);
   filter: brightness(0.96);
 }
 .btn.primary,
@@ -238,11 +237,9 @@ button:hover {
   @keyframes appear {
     from {
       opacity: 0;
-      translate: 0 4px;
     }
     to {
       opacity: 1;
-      translate: none;
     }
   }
 }
@@ -698,18 +695,8 @@ main,
   transition: width 0.2s var(--ease);
 }
 .ota-progress-bar > i.indeterminate {
-  width: 40%;
-  animation: ota-pulse 1.2s ease-in-out infinite alternate;
-}
-@keyframes ota-pulse {
-  from {
-    transform: translateX(-10%);
-    opacity: 0.7;
-  }
-  to {
-    transform: translateX(160%);
-    opacity: 1;
-  }
+  width: 100%;
+  opacity: 0.5;
 }
 .ota-skip {
   margin-right: auto;
@@ -864,7 +851,6 @@ dialog {
 }
 dialog::backdrop {
   background: var(--shade);
-  backdrop-filter: blur(4px);
 }
 dialog form {
   display: flex;
@@ -2380,4 +2366,78 @@ input[type='checkbox'] {
   flex-direction: column;
   min-height: 0;
   flex: 1;
+}
+
+/* Shared workbench surfaces. Leave feature-specific layouts to their owners. */
+[data-tw] :is(#modal, .action-menu, #toast) {
+  color: var(--tw-ink-primary);
+  background: var(--tw-bg-surface);
+  border: var(--tw-hairline);
+  border-radius: var(--tw-radius-panel);
+  font-size: var(--tw-font-body);
+  line-height: 18px;
+  box-shadow: var(--elevation);
+}
+[data-tw] #modal {
+  border-radius: var(--tw-radius-dialog);
+}
+[data-tw] #modal .heading h2 {
+  font-size: var(--tw-font-title);
+  line-height: 22px;
+  font-weight: 600;
+}
+[data-tw] #modal .formbody {
+  padding: 16px 20px;
+}
+[data-tw] #modal .formbody label {
+  color: var(--tw-ink-secondary);
+}
+[data-tw] :is(#modal .actions .btn, #modal .formbody .btn, .action-menu button) {
+  min-height: var(--tw-control-height);
+  padding: 4px 12px;
+  border-radius: var(--tw-radius-control);
+  font-size: var(--tw-font-control);
+  line-height: 16px;
+  box-shadow: none;
+}
+[data-tw] #modal :is(.actions, .formbody) .btn:not(.text, .primary, .danger) {
+  height: var(--tw-control-height);
+  border-color: var(--tw-border-control);
+  color: var(--tw-ink-primary);
+  background: var(--tw-bg-surface);
+}
+[data-tw] #modal .actions .btn.primary {
+  height: var(--tw-control-height);
+  color: var(--tw-accent-ink);
+  background: var(--tw-accent);
+}
+[data-tw] #modal .actions .btn.primary:enabled:hover {
+  background: var(--tw-accent-hover);
+}
+[data-tw] #modal :is(.actions, .formbody) .btn:not(.primary):enabled:hover,
+[data-tw] .action-menu button:enabled:hover {
+  background: var(--tw-bg-hover);
+}
+[data-tw] #modal .formbody :is(input:not([type=checkbox], [type=radio], [type=range], [type=file]), select, textarea) {
+  border: 1px solid var(--tw-border-control);
+  border-radius: var(--tw-radius-control);
+  background: var(--tw-bg-input);
+  color: var(--tw-ink-primary);
+  font-size: var(--tw-font-control);
+  line-height: 16px;
+  padding: 6px 8px;
+  min-height: var(--tw-control-height);
+}
+[data-tw] :is(#modal, .action-menu) :is(button, input, textarea, select, summary):focus-visible {
+  outline: 2px solid var(--tw-border-focus);
+  outline-offset: 1px;
+}
+[data-tw] #toast {
+  border-color: var(--tw-status-live-border);
+  padding: 8px 12px;
+}
+[data-tw] #toast.error,
+[data-tw] #modal .form-error {
+  color: var(--tw-status-danger);
+  border-color: var(--tw-status-danger-border);
 }

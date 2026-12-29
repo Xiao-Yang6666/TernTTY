@@ -1,3 +1,6 @@
+import './tw.css';
+import { safeEndpoint, safeNotice } from './tw.js';
+export { applyWorkbench, safeEndpoint, safeNotice, linkStrip } from './tw.js';
 import { t, locale } from './locale.js';
 import {
   createElement,
@@ -167,8 +170,9 @@ export function shortcutTitle(title) {
       (app.prefs.shortcuts?.[key.toLowerCase()] || key).toUpperCase(),
   );
 }
+const display = (value) => safeNotice(value, t('操作意外失败，请重试'));
 export const btn = (action, glyph, title, label = '', extra = '') =>
-  `<button type="button" data-act="${action}" title="${esc(shortcutTitle(t(title)))}" aria-label="${esc(shortcutTitle(t(title)))}" class="${label ? 'btn' : 'icon'} ${extra}">${glyph ? icon(glyph) : ''}${t(label)}</button>`;
+  `<button type="button" data-act="${action}" title="${esc(shortcutTitle(display(t(title))))}" aria-label="${esc(shortcutTitle(display(t(title))))}" class="${label ? 'btn' : 'icon'} ${extra}">${glyph ? icon(glyph) : ''}${t(label)}</button>`;
 export const call = (op, data = {}) => invoke('control', { op, data });
 export const app = {
   devices: [],
@@ -185,8 +189,10 @@ export const app = {
   starsOnly: false,
 };
 export const device = (id) => app.devices.find((dev) => dev.id === id);
-export const address = (dev) =>
-  (dev.user ? dev.user + '@' : '') + dev.host + (dev.port ? ':' + dev.port : '');
+export const address = (dev) => {
+  const endpoint = safeEndpoint(dev);
+  return endpoint && dev.user ? dev.user + '@' + endpoint : endpoint;
+};
 export const access = { off: '未开放', read: '只读', write: '读写', all: '全部' };
 export const uiAccess = { read: '只读', write: '读写', all: '全部' };
 export const modes = { auto: '帮我审批', ask: '逐次确认', full: '完全访问' };
@@ -202,9 +208,10 @@ let timer;
 export function toast(text, failed = false) {
   const el = $('#toast');
   if (!el) return;
-  notices.unshift({ at: Date.now(), message: String(text).slice(0, 350), failed });
+  const message = display(text);
+  notices.unshift({ at: Date.now(), message: message.slice(0, 350), failed });
   if (notices.length > 50) notices.pop();
-  el.textContent = String(text);
+  el.textContent = message;
   el.hidden = false;
   el.classList.toggle('error', failed);
   clearTimeout(timer);
@@ -236,12 +243,46 @@ export async function copyText(text, okMsg = '') {
   return true;
 }
 export const modal = $('#modal');
+// Keep original listeners, values and focus when a prompt opens over a form.
+const parents = [];
+function clearPasswords(container) {
+  for (const input of $$('input[type=password]', container)) input.value = '';
+}
+function discardParents() {
+  for (const parent of parents.splice(0)) clearPasswords(parent.content);
+}
+function back(event) {
+  if (!parents.length) return;
+  event.preventDefault();
+  event.stopPropagation();
+  clearPasswords(modal);
+  const parent = parents.pop();
+  modal.className = parent.classes;
+  modal.replaceChildren(parent.content);
+  if (parent.focus?.isConnected) parent.focus.focus({ preventScroll: true });
+}
+modal?.addEventListener('cancel', back);
+modal?.addEventListener('click', (event) => {
+  if (event.target.closest('[data-act=cancel]')) back(event);
+});
 modal?.addEventListener('close', () => {
-  if (!modal.open) for (const input of $$('input[type=password]', modal)) input.value = '';
+  if (modal.open) return;
+  clearPasswords(modal);
+  discardParents();
 });
 export function dialog(title, body, confirm, submit, wide = false) {
+  // A submitting form handing off to the next wizard step is a replacement.
+  if (modal.open && !$('form [type=submit]:disabled', modal)) {
+    const parent = { classes: modal.className, focus: document.activeElement,
+      content: document.createDocumentFragment() };
+    parent.content.append(...modal.childNodes);
+    parents.push(parent);
+  } else {
+    clearPasswords(modal);
+    if (!modal.open) discardParents();
+  }
   modal.className = wide ? 'wide' : '';
-  modal.innerHTML = `<form><div class="heading"><h2>${esc(t(title))}</h2>${btn('cancel', 'X', '关闭')}</div>
+  modal.innerHTML = `<form><div class="heading"><h2>${esc(display(t(title)))}</h2>${btn('cancel', 'X', '关闭')}</div>
     <div class="formbody">${body}</div>
     <div class="actions">${btn('cancel', null, '取消', '取消')}<button class="btn primary" type="submit">${esc(t(confirm))}</button></div></form>`;
   $('form', modal).onsubmit = async (e) => {
@@ -261,13 +302,13 @@ export function dialog(title, body, confirm, submit, wide = false) {
         alert.className = 'form-error danger break';
         $('.actions', modal).prepend(alert);
       }
-      alert.textContent = String(err);
+      alert.textContent = display(err);
     } finally {
       submitButton.disabled = false;
     }
   };
   if (!modal.open) modal.showModal();
-  $('[autofocus]', modal)?.focus();
+  ($('[autofocus]', modal) || $('[data-act=cancel]', modal))?.focus();
 }
 export function updateDock() {
   const dock = $('#dock'),
@@ -293,7 +334,7 @@ export function updateDock() {
     if (!b) continue;
     const pressed = desk.classList.contains(cls);
     b.setAttribute('aria-pressed', String(pressed));
-    b.title = pressed ? on : off;
+    b.title = t(pressed ? on : off);
     b.setAttribute('aria-label', b.title);
     if (act === 'max-dock') b.innerHTML = icon(pressed ? 'Minimize2' : 'Maximize2');
   }
@@ -315,6 +356,7 @@ export function closePanel() {
   $('#drawer').innerHTML = '';
 }
 export function field(title, name, value = '', hint = '', type = 'text', required = false) {
+  if (name === 'user' && /[:@]|%3a/i.test(value)) value = '';
   return `<label>${esc(t(title))}<input type="${type}" name="${name}" value="${esc(value)}" placeholder="${esc(hint)}" autocomplete="off" ${required ? 'required' : ''}/></label>`;
 }
 export function segmented(name, selected, options) {
@@ -326,7 +368,7 @@ export function segmented(name, selected, options) {
     .join('')}</div>`;
 }
 export const confirmAction = (title, detail, submit) =>
-  dialog(title, `<p class="break">${esc(detail)}</p>`, '确认', submit);
+  dialog(title, `<p class="break">${esc(display(detail))}</p>`, '确认', submit);
 export function run(action) {
   return Promise.resolve().then(action).catch(fail);
 }

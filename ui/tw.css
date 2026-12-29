@@ -1,0 +1,105 @@
+/* Fallbacks follow the current pack until the host installs calibrated tokens. */
+[data-tw] {
+  --tw-bg-canvas: var(--bg);
+  --tw-bg-shell: var(--bg);
+  --tw-bg-surface: var(--panel);
+  --tw-bg-hover: var(--lift);
+  --tw-bg-active: var(--faint);
+  --tw-bg-input: var(--bg);
+  --tw-selected-row: var(--soft);
+  --tw-selected-row-hover: var(--focus);
+  --tw-signal-track: var(--toggle);
+  --tw-border-subtle: var(--stroke);
+  --tw-border-default: var(--stroke);
+  --tw-border-strong: var(--toggle);
+  --tw-border-control: color-mix(in srgb, var(--text) 60%, var(--panel));
+  --tw-border-focus: var(--accent);
+  --tw-border-focus-soft: color-mix(in srgb, var(--accent) 42%, transparent);
+  --tw-ink-primary: var(--text);
+  --tw-ink-secondary: var(--subtle);
+  --tw-ink-tertiary: var(--muted);
+  --tw-ink-muted: var(--muted);
+  --tw-accent: var(--accent);
+  --tw-accent-hover: var(--accent);
+  --tw-accent-text: var(--accent);
+  --tw-accent-ink: var(--ink);
+  --tw-status-live: var(--accent);
+  --tw-status-warn: var(--warm);
+  --tw-status-danger: var(--red);
+  --tw-status-info: var(--blue);
+  --tw-status-live-border: var(--tw-status-live);
+  --tw-status-warn-border: var(--tw-status-warn);
+  --tw-status-danger-border: var(--tw-status-danger);
+  --tw-status-info-border: var(--tw-status-info);
+  --tw-hairline: 1px solid var(--tw-border-default);
+  --tw-font-meta: 11px;
+  --tw-font-control: 12px;
+  --tw-font-body: 13px;
+  --tw-font-name: 14px;
+  --tw-font-title: 16px;
+  --tw-radius-sm: 4px;
+  --tw-radius-control: 6px;
+  --tw-radius-panel: 8px;
+  --tw-radius-dialog: 12px;
+  --tw-control-height: 30px;
+}
+[data-tw] .tw-mono {
+  font-family: var(--mono, monospace);
+  font-variant-numeric: tabular-nums;
+}
+[data-tw] .tw-alert {
+  padding: 8px 12px;
+  color: var(--tw-status-warn);
+  border: 1px solid var(--tw-status-warn-border);
+  border-radius: var(--tw-radius-panel);
+  overflow-wrap: anywhere;
+}
+[data-tw] .tw-alert[data-tone='danger'] {
+  color: var(--tw-status-danger);
+  border-color: var(--tw-status-danger-border);
+}
+[data-tw] .tw-link-strip,
+[data-tw] .tw-link-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: var(--tw-font-meta);
+  font-weight: 500;
+  line-height: 14px;
+  color: var(--tw-ink-tertiary);
+}
+[data-tw] .tw-link-state::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+}
+[data-tw] .tw-link-state[data-online='true'] {
+  color: var(--tw-status-live);
+}
+[data-tw] .tw-link-strip .tw-mono {
+  min-width: 7ch;
+  text-align: end;
+}
+[data-tw] .tw-signal {
+  display: inline-flex;
+  align-items: end;
+  gap: 2px;
+}
+[data-tw] .tw-signal i {
+  width: 2px;
+  height: 4px;
+  background: var(--tw-signal-track);
+}
+[data-tw] .tw-signal i:nth-child(2) { height: 6px; }
+[data-tw] .tw-signal i:nth-child(3) { height: 8px; }
+[data-tw] .tw-signal[data-bars='3'] i,
+[data-tw] .tw-signal[data-bars='2'] i:nth-child(-n + 2),
+[data-tw] .tw-signal[data-bars='1'] i:first-child {
+  background: var(--tw-status-live);
+}
+@media (max-width: 920px) {
+  [data-tw] .tw-signal { display: none; }
+}
