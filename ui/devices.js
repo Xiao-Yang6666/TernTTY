@@ -1,3 +1,4 @@
+import { t } from './locale.js';
 import { palettes } from './appearance.js';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
@@ -16,7 +17,10 @@ import {
   call,
   run,
   toast,
-  address,
+  safeEndpoint,
+  safeNotice,
+  actionMenu,
+  linkStrip,
   closePanel,
 } from './common.js';
 import { reload } from './app.js';
@@ -91,7 +95,7 @@ export function environmentBadge(dev) {
     ? '<em class="env ' +
         value +
         '">' +
-        { dev: '开发', test: '测试', prod: '生产' }[value] +
+        t({ dev: '开发', test: '测试', prod: '生产' }[value]) +
         '</em>'
     : '';
 }
@@ -107,6 +111,8 @@ export function addDevice(group = '', manual = false, preset = null) {
     group,
   };
   const existing = Boolean(dev.id);
+  if (!existing && (hasCredentials(dev.host) || /[:@]|%3a/i.test(dev.user)))
+    return toast(t('请勿在连接地址中包含密码'), true);
   const defaults = dev.auth === 'config';
   const chooseSource = !existing && !manual;
   const secret = (name, title, mode) =>
@@ -159,6 +165,8 @@ export function addDevice(group = '', manual = false, preset = null) {
       const data = { ...dev };
       for (const name of ['host', 'name', 'user', 'auth', 'jump', 'group', 'environment'])
         data[name] = form.get(name).trim();
+      if (/[:@]|%3a/i.test(data.user) || [data.host, data.jump].some(hasCredentials))
+        throw Error(t('请勿在连接地址中包含密码'));
       for (const key of ['timeout', 'keepalive', 'font_size']) data[key] = Number(form.get(key));
       data.color_scheme = form.get('color_scheme');
       data.name ||= data.host;
@@ -182,6 +190,13 @@ export function addDevice(group = '', manual = false, preset = null) {
   );
   const selection = new Set();
   const base = $('#manual');
+  base.addEventListener('input', ({ target }) => {
+    if (['host', 'jump'].includes(target.name)) rejectCredentials(target);
+    if (target.name === 'user' && /[:@]|%3a/i.test(target.value)) {
+      target.value = '';
+      toast(t('请勿在用户名中包含密码'), true);
+    }
+  });
   const port = $('[name=port]', base);
   port.min = '1';
   port.max = '65535';
@@ -237,7 +252,7 @@ export function addDevice(group = '', manual = false, preset = null) {
     try {
       names = await call('aliases');
     } catch (error) {
-      picker.innerHTML = '<p class="danger">读取失败 · ' + esc(error) + '</p>';
+      picker.innerHTML = '<p class="danger">读取失败 · ' + esc(safeNotice(error)) + '</p>';
       return;
     }
     if (!picker.isConnected) return;
@@ -282,7 +297,39 @@ export function addDevice(group = '', manual = false, preset = null) {
     }
   };
 }
+export const hasCredentials = (value) => /(?:[:：]|%3a)[^@]*(?:@|%40)/i.test(value ?? '');
+export function rejectCredentials(input) {
+  if (!hasCredentials(input.value)) return false;
+  input.value = '';
+  toast(t('请勿在连接地址中包含密码'), true);
+  return true;
+}
+
+export function deviceLink(dev) {
+  const matches = panes().filter((p) => !p.closed && !p.resource && p.dev?.id === dev.id);
+  const pane = matches.length === 1 ? matches[0] : matches.find((p) => p === app.current?.active);
+  if (!pane) return matches.length ? matches.length + ' ' + t('会话') : '';
+  const state = pane.ready ? 'online' : pane.retry || pane.automatic ? 'retrying' :
+    pane.state === 'offline' ? 'offline' : 'connecting';
+  return linkStrip({ state, latency: pane.sample?.latency, t });
+}
+
+// Refind a row after either a list refresh or a full snapshot replacement.
+export function rememberRow() {
+  const target = document.activeElement;
+  const row = target.closest('#groups [data-id], #groups [data-folder]');
+  if (!row || !target.dataset.act) return;
+  const key = row.dataset.id ? 'id' : 'folder';
+  const selector = '[data-' + key + '="' + CSS.escape(row.dataset[key]) + '"]';
+  return () => {
+    if (modal.open || document.activeElement !== document.body) return;
+    const next = $('#groups ' + selector);
+    const button = next && ($('[data-act="' + target.dataset.act + '"]', next) || $('button', next));
+    (button || $('#groups button') || $('#search-dev'))?.focus();
+  };
+}
 export function tree() {
+  const restore = rememberRow();
   const query = $('#search-dev').value.toLowerCase().trim();
   const sessionIds = new Set(
     panes()
@@ -302,20 +349,24 @@ export function tree() {
           : Math.floor(mins / 1440) + ' 天前';
   };
   function entry(dev, depth = 0, at = 0) {
-    const live = sessionIds.has(dev.id);
+    const endpoint = safeEndpoint(dev);
+    const link = deviceLink(dev);
     const needsCredential = (dev.auth === 'password' && !dev.saved) || pendingCredentials.has(dev.id);
-    return `<div class="side-device" data-id="${dev.id}" style="--depth:${depth}" draggable="true">
-      <button data-act="connect" title="${esc(address(dev))}"><i class="device-mark ${live ? 'connected' : ''}">${icon('Server', 16)}</i><span>${esc(dev.name)}</span>${environmentBadge(dev)}
-      <small>${esc(address(dev) === dev.name ? 'SSH' : address(dev))}</small></button>
-      <small class="last">${live ? '返回会话' : at ? when(at) : ''}</small>
-      ${needsCredential ? btn('edit', null, '编辑设备并补录密码', '待补密码', 'credential-needed') : ''}
-      <div class="row-actions">
+    return `<div class="side-device" data-id="${esc(dev.id)}" style="--depth:${depth}" draggable="true">
+      <button data-act="connect" title="${esc(endpoint)}">
+        <i class="device-mark">${icon('Server', 16)}</i>
+        <span class="host-name"><strong>${esc(safeNotice(dev.name, endpoint))}</strong>${environmentBadge(dev)}</span>
+        <small class="host-address tw-mono" translate="no">${esc(endpoint || '—')}</small>
+        ${link ? '<span class="host-link">' + link + '</span>' : ''}
+      </button>
+      ${needsCredential ? btn('edit', null, '编辑设备并补录密码', '待补密码', 'credential-needed') :
+        at && !link ? '<small class="last">' + when(at) + '</small>' : ''}
+      <div class="host-actions">
         ${btn('duplicate', 'CirclePlus', '另开 SSH 标签')}
         ${btn('policy', 'ShieldCheck', '设备权限')}
-        ${btn('move', 'FolderInput', '移动到设备组')}
-        ${btn('edit', 'Pencil', '编辑设备')}
-        ${btn('remove-device', 'Trash2', '移除设备')}</div>
-      ${btn('favorite', 'Star', dev.favorite ? '取消收藏' : '收藏', '', dev.favorite ? 'star' : '')}
+        ${btn('favorite', 'Star', dev.favorite ? '取消收藏' : '收藏', '', dev.favorite ? 'star' : '')}
+        ${btn('device-more', 'Ellipsis', '更多操作')}
+      </div>
     </div>`;
   }
   function recentRow(item) {
@@ -339,7 +390,7 @@ export function tree() {
       if ((query && !found && !subtree.html) || (app.starsOnly && !subtree.html)) continue;
       const collapsed = !query && app.groups.has(group.id);
       html += `<div class="folder-line" data-folder="${group.id}" style="--depth:${depth}">
-        <button class="group-title" data-act="fold" aria-expanded="${!collapsed}" title="${esc(group.name)}">${icon(collapsed ? 'ChevronRight' : 'ChevronDown', 13)}${icon(collapsed ? 'Folder' : 'FolderOpen', 15)}<span>${esc(group.name)}</span><small>${subtree.total}</small></button>
+        <button class="group-title" data-act="fold" aria-expanded="${!collapsed}" title="${esc(safeNotice(group.name))}">${icon(collapsed ? 'ChevronRight' : 'ChevronDown', 13)}${icon(collapsed ? 'Folder' : 'FolderOpen', 15)}<span>${esc(group.name)}</span><small>${subtree.total}</small></button>
         <div class="row-actions">${btn('add', 'Plus', '在组内添加设备')}${btn('subgroup', 'FolderPlus', '新建子组')}${btn('edit-group', 'Pencil', '编辑设备组')}${btn('remove-group', 'Trash2', '移除设备组')}</div></div>`;
       if (!collapsed)
         html +=
@@ -347,7 +398,7 @@ export function tree() {
           `<button data-folder="${group.id}" data-act="add" class="empty-group" style="--depth:${depth}">${icon('Plus', 13)}添加设备</button>`;
     }
     html += own
-      .filter((dev) => matchParent || match(dev.name + ' ' + address(dev)))
+      .filter((dev) => matchParent || match(dev.name + ' ' + safeEndpoint(dev)))
       .map((dev) => entry(dev, depth))
       .join('');
     return { html, total };
@@ -365,11 +416,16 @@ export function tree() {
         ? `<div class="no-devices">${icon('FolderTree', 24)}<strong>还没有设备</strong><p>添加第一台设备，或先创建一个设备组。</p>${btn('add', 'Plus', '添加设备', '添加设备')}</div>`
         : `<div class="empty">没有匹配的设备${btn('reset-filter', null, '清除筛选', '清除筛选', 'text')}</div>`);
   $('[data-act=stars]').classList.toggle('star', app.starsOnly);
+  $('[data-act=stars]').setAttribute('aria-pressed', app.starsOnly);
+  restore?.();
 }
 export function bindTree() {
   const root = $('#groups');
   const search = $('#search-dev');
-  search.oninput = tree;
+  search.oninput = () => {
+    rejectCredentials(search);
+    tree();
+  };
   root.ondragstart = (e) => {
     const row = e.target.closest('[data-id]');
     if (!row) return;
@@ -415,6 +471,14 @@ export async function deviceAction(action, target, dev) {
         return toast('设备已不存在，列表已刷新');
       }
       addDevice(dev.group, false, dev);
+      break;
+    case 'device-more':
+      if (!dev) return;
+      actionMenu(target, [
+        ['edit', '编辑设备', 'Pencil', () => deviceAction('edit', target, dev)],
+        ['move', '移动到设备组', 'FolderInput', () => deviceAction('move', target, dev)],
+        ['remove', '移除设备', 'Trash2', () => deviceAction('remove-device', target, dev)],
+      ]);
       break;
     case 'policy':
       editPolicy(dev);

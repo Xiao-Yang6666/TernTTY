@@ -1,0 +1,356 @@
+[data-tw] #bar,
+[data-tw] #status {
+  background: var(--tw-bg-shell);
+  border-color: var(--tw-border-default);
+  color: var(--tw-ink-secondary);
+  flex: none;
+}
+[data-tw] #bar .tab-btn {
+  height: 30px;
+  border-radius: var(--tw-radius-control);
+  font-size: var(--tw-font-control);
+}
+[data-tw] #bar .tab-btn.on {
+  background: var(--tw-bg-active);
+  color: var(--tw-ink-primary);
+  box-shadow: none;
+}
+[data-tw] #bar .tab-btn .icon {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--tw-radius-sm);
+}
+[data-tw] #bar .tab-btn > button:first-child {
+  min-width: 0;
+}
+[data-tw] #status {
+  height: 26px;
+  gap: 8px;
+  padding-inline: 10px;
+  font-size: var(--tw-font-meta);
+  font-variant-numeric: tabular-nums;
+}
+[data-tw] #status button {
+  flex: none;
+  height: 24px;
+  min-width: 24px;
+  border-block: 2px solid transparent;
+  background-clip: padding-box;
+  line-height: 20px;
+  border-radius: var(--tw-radius-sm);
+  box-shadow: none;
+}
+[data-tw] #status button:focus-visible {
+  outline: 2px solid var(--tw-border-focus);
+  outline-offset: -2px;
+}
+[data-tw] #status .status-count {
+  display: inline-block;
+  min-width: 3ch;
+  text-align: end;
+}
+[data-tw] #status b {
+  width: 3ch;
+  padding: 0;
+  background: none;
+  color: var(--tw-status-warn);
+  font-size: inherit;
+}
+[data-tw] #status #update-hint {
+  max-width: 20vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: none;
+  color: var(--tw-accent-text);
+}
+[data-tw] #home:has(> .launch) {
+  background: var(--tw-bg-canvas);
+}
+#home .launch {
+  width: min(820px, 92%);
+  padding: clamp(16px, 5vh, 48px) 0 24px;
+  color: var(--tw-ink-primary);
+  container-type: inline-size;
+}
+#home .launch h1 {
+  font-size: var(--tw-font-title);
+  line-height: 22px;
+  font-weight: 600;
+  margin: 0 0 12px;
+}
+#home .launch #quick,
+#modal.launcher .pick-body:not(.palette) .searchbox {
+  background: var(--tw-bg-input);
+  border: 1px solid var(--tw-border-control);
+  border-radius: var(--tw-radius-control);
+  height: 36px;
+  padding: 0 8px;
+  gap: 8px;
+  box-shadow: none;
+}
+#home .launch #quick:focus-within,
+#modal.launcher .searchbox:focus-within {
+  outline: 2px solid var(--tw-border-focus);
+  outline-offset: 1px;
+}
+#home .launch #quick input,
+#modal.launcher #pick-search {
+  font-size: var(--tw-font-body);
+  height: 30px;
+}
+#home .launch #quick button {
+  background: none;
+  color: var(--tw-accent-text);
+  border-radius: var(--tw-radius-sm);
+}
+#home .launch #quick button:hover {
+  background: var(--tw-bg-hover);
+}
+#home .launch .launch-actions {
+  margin: 12px 0 20px;
+  gap: 8px;
+}
+#home .launch .launch-actions .btn,
+#modal.launcher .pick-actions button,
+#home .general-prefs :is(.btn, select),
+#home #snippets .btn {
+  height: var(--tw-control-height);
+  border: 1px solid var(--tw-border-control);
+  border-radius: var(--tw-radius-control);
+  background: var(--tw-bg-surface);
+  box-shadow: none;
+  padding-block: 0;
+  font-size: var(--tw-font-control);
+  color: var(--tw-ink-primary);
+}
+#home .launch .launch-actions .btn:hover,
+#modal.launcher .pick-actions button:hover,
+#home .general-prefs .btn:enabled:hover {
+  background: var(--tw-bg-hover);
+}
+#home .launch .launch-actions .btn.primary,
+#home #snippets .btn.primary {
+  background: var(--tw-accent);
+  border-color: transparent;
+  color: var(--tw-accent-ink);
+}
+#home .launch .launch-actions .btn.primary:hover,
+#home #snippets .btn.primary:hover {
+  background: var(--tw-accent-hover);
+}
+#home .launch .device-switch {
+  padding: 0;
+  background: none;
+  gap: 12px;
+}
+#home .launch .device-switch button {
+  font-size: var(--tw-font-control);
+  border-radius: 0;
+  padding-inline: 2px;
+  height: 30px;
+  color: var(--tw-ink-tertiary);
+  border-bottom: 2px solid transparent;
+}
+#home .launch .device-switch .selected {
+  color: var(--tw-ink-primary);
+  box-shadow: none;
+  background: none;
+  border-color: var(--tw-accent);
+}
+#home .launch #groups {
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-top: var(--tw-hairline);
+  border-radius: 0;
+  box-shadow: none;
+}
+#home .launch .side-device {
+  min-height: 56px;
+  height: auto;
+  gap: 8px;
+  padding: 0 4px 0 calc(4px + min(5, var(--depth)) * 12px);
+  border-bottom: 1px solid var(--tw-border-subtle);
+  border-radius: 0;
+}
+#home .launch .side-device:is(:hover, :focus-within) {
+  background: var(--tw-bg-hover);
+}
+#home .launch .side-device > button:first-child {
+  display: grid;
+  grid-template-areas: 'mark name link' 'mark address link';
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-rows: 20px auto;
+  align-self: stretch;
+  height: auto;
+  padding-block: 6px;
+  gap: 2px 8px;
+  align-content: center;
+  align-items: center;
+  color: var(--tw-ink-primary);
+  outline-offset: -2px;
+}
+#home .launch .side-device .device-mark {
+  grid-area: mark;
+  background: none;
+  width: 20px;
+  height: 20px;
+  color: var(--tw-ink-tertiary);
+}
+#home .launch .side-device .device-mark.connected {
+  color: var(--tw-status-live);
+}
+#home .launch .side-device > button:first-child > span:first-of-type {
+  grid-area: name;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--tw-font-name);
+  line-height: 20px;
+}
+#home .launch .host-name strong {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#home .launch .side-device > button:first-child > small {
+  grid-area: address;
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  color: var(--tw-ink-secondary);
+  font: 400 var(--tw-font-control)/16px var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+#home .launch .host-link {
+  grid-area: link;
+  color: var(--tw-ink-tertiary);
+  font-size: var(--tw-font-meta);
+}
+#home .launch .side-device .last {
+  display: block;
+  font-size: var(--tw-font-meta);
+  color: var(--tw-ink-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+#home .launch .side-device .credential-needed {
+  color: var(--tw-status-warn);
+  border: 0;
+  background: none;
+  height: 30px;
+  padding: 0 4px;
+}
+#home .launch .host-actions {
+  flex: 0 0 120px;
+  display: flex;
+}
+#home .launch .host-actions .icon {
+  width: 30px;
+  height: 30px;
+  opacity: 1;
+  border-radius: var(--tw-radius-sm);
+  color: var(--tw-ink-secondary);
+}
+#home .launch .host-actions .icon:hover {
+  background: var(--tw-bg-active);
+}
+@container (max-width: 580px) {
+  #home .launch .side-device {
+    padding-left: calc(2px + min(3, var(--depth)) * 6px);
+    gap: 4px;
+  }
+  #home .launch .side-device .last,
+  #home .launch .host-link .tw-signal {
+    display: none;
+  }
+  #home .launch .host-actions {
+    flex-basis: 96px;
+  }
+  #home .launch .host-actions .icon {
+    width: 24px;
+  }
+}
+#modal.launcher .pick-body {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 16px;
+}
+#modal.launcher #pick-list button {
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-radius: var(--tw-radius-sm);
+}
+#modal.launcher #pick-list button > span:first-child {
+  min-width: 0;
+}
+#modal.launcher #pick-list .tw-mono {
+  color: var(--tw-ink-secondary);
+  font-size: var(--tw-font-control);
+}
+#home .general-prefs {
+  container-type: inline-size;
+}
+#home .general-prefs .pref {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(160px, 35%, 220px);
+  align-items: center;
+  gap: 8px 16px;
+  background: none;
+  border-radius: 0;
+  border-bottom: var(--tw-hairline);
+  padding: 12px 0;
+  font-size: var(--tw-font-body);
+  color: var(--tw-ink-primary);
+}
+#home .general-prefs .pref > span {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+#home .general-prefs .pref small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--tw-ink-tertiary);
+  font-size: var(--tw-font-control);
+  line-height: 16px;
+}
+#home .general-prefs .pref > :last-child {
+  justify-self: end;
+}
+#home .general-prefs .pref-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: end;
+}
+#home .general-prefs select {
+  width: 100%;
+  padding-inline: 8px;
+}
+#home .general-prefs input[type='checkbox'] {
+  height: 30px;
+  border-block: 5px solid transparent;
+  background-clip: padding-box;
+  padding: 3px;
+}
+#home #snippets {
+  font-size: var(--tw-font-body);
+  gap: 12px;
+}
+#home #snippets textarea {
+  border: 1px solid var(--tw-border-control);
+  border-radius: var(--tw-radius-control);
+  background: var(--terminal);
+  color: var(--term-fg);
+  font: var(--term-font);
+}
+@container (max-width: 479px) {
+  #home .general-prefs .pref {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #home .general-prefs .pref > :last-child {
+    justify-self: start;
+    max-width: 220px;
+  }
+}

@@ -10,9 +10,10 @@
   gap: 2px;
 }
 #command-list button {
-  padding: 10px 12px;
+  min-height: 36px;
+  padding: 6px 8px;
   justify-content: flex-start;
-  border-radius: 8px;
+  border-radius: var(--tw-radius-control);
   gap: 12px;
   text-align: left;
 }
@@ -26,25 +27,26 @@
   background: var(--hover);
 }
 #command-list button.selected {
-  background: var(--soft);
-  color: var(--accent);
+  background: var(--tw-selected-row);
+  color: var(--tw-ink-primary);
 }
-.env {
-  font-style: normal;
-  font-weight: 550;
-  font-size: 10px;
-  line-height: 18px;
-  border-radius: 5px;
-  padding: 0 5px;
-  background: color-mix(in srgb, currentColor 10%, transparent);
+em.env {
+  display: inline-block;
+  width: max-content;
   flex: none;
-  color: var(--accent);
+  justify-self: start;
+  font-size: var(--tw-font-meta);
+  font-style: normal;
+  line-height: 14px;
+  font-weight: 500;
+  color: var(--tw-accent-text);
+  white-space: nowrap;
 }
-.env.test {
-  color: var(--warm);
+em.env.test {
+  color: var(--tw-status-warn);
 }
-.env.prod {
-  color: var(--red);
+em.env.prod {
+  color: var(--tw-status-danger);
 }
 body.focused:has(#sessions:not([hidden]))
   :is(#bar, #instruments, #plugin-rail, #dock, #status, #dock-stack, .pane-top) {

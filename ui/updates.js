@@ -51,6 +51,8 @@ function render() {
           ? '新版本 v' + release.version
           : '';
     hint.disabled = checking;
+    hint.setAttribute('aria-busy', String(isBusy()));
+    hint.title = hint.textContent;
     hint.classList.toggle('ready', ready);
     hint.onclick = () => {
       if (ready) showReadyModal();
@@ -182,8 +184,10 @@ function paintProgressModal() {
           : '请稍候';
   }
   if (bar) {
-    bar.classList.toggle('indeterminate', pct === null);
-    bar.style.width = pct !== null ? pct + '%' : '';
+    bar.parentElement.setAttribute('aria-label', phaseText());
+    if (pct === null) bar.parentElement.removeAttribute('aria-valuenow');
+    else bar.parentElement.setAttribute('aria-valuenow', String(pct));
+    bar.style.width = pct !== null ? pct + '%' : '0%';
   }
 }
 
@@ -195,7 +199,7 @@ function showProgressModal() {
     '<div class="line"><span class="ota-progress-label">' +
     phaseText() +
     '</span><span class="push ota-progress-meta">请稍候</span></div>' +
-    '<div class="ota-progress-bar"><i class="indeterminate"></i></div>' +
+    '<div class="ota-progress-bar" role="progressbar"><i></i></div>' +
     '<small>你可以在后台继续使用 TernTTY，更新完成后会自动弹出重启确认提示。</small>' +
     '</div>';
   dialog('正在自动升级到 v' + release.version, body, '后台继续', async () => {

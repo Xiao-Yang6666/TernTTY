@@ -10,7 +10,8 @@ import {
   run,
   toast,
   device,
-  address,
+  safeEndpoint,
+  safeNotice,
   field,
   dialog,
   confirmAction,
@@ -180,10 +181,10 @@ export function palette(mode = '') {
   const add = (id, label, glyph, fn, detail = '') =>
     actions.push({
       id,
-      label: t(label),
+      label: safeNotice(t(label)),
       glyph,
       fn,
-      detail: shortcutTitle(detail),
+      detail: shortcutTitle(safeNotice(detail)),
       original: label,
     });
   const click = (act) => () => $('[data-act="' + act + '"]')?.click();
@@ -229,7 +230,7 @@ export function palette(mode = '') {
       add('wsl', '新建 WSL 终端', 'Terminal', () => newTab(null, '', true));
     add('jobs', '传输任务', 'FolderSync', click('transfers'));
     add('settings', '打开设置', 'Settings', click('settings'));
-    add('home', '返回首页', 'House', click('home'));
+    add('home', '返回首页', 'House', click('home'), 'Ctrl Shift K');
     for (const t of app.tabs)
       add(
         'tab:' + t.id,
@@ -242,13 +243,13 @@ export function palette(mode = '') {
         () => selectTab(t),
       );
     for (const d of app.devices)
-      add('dev:' + d.id, '连接 ' + d.name, 'Server', () => openTarget(d), address(d));
+      add('dev:' + d.id, '连接 ' + d.name, 'Server', () => openTarget(d), safeEndpoint(d));
   }
   const recent = JSON.parse(localStorage.getItem('recent-actions') || '[]');
   const rank = (x) => (recent.indexOf(x.id) < 0 ? 100 : recent.indexOf(x.id));
   actions.sort((a, b) => rank(a) - rank(b));
   modal.className = 'launcher';
-  modal.setAttribute('aria-label', mode ? '工作空间' : '命令面板');
+  modal.setAttribute('aria-label', t(mode ? '工作空间' : '命令面板'));
   modal.innerHTML = `<div class="pick-body palette"><div class="searchbox">${icon(mode ? 'FolderOpen' : 'Command')}<input id="command-query" placeholder="${t(mode ? '搜索工作空间' : '搜索命令、设备或工作空间')}" autocomplete="off">${btn('cancel', 'X', '关闭')}</div><div id="command-list"></div><small>↑ ↓ 选择　 Enter 执行　 Esc 返回</small></div>`;
   const input = $('#command-query'),
     list = $('#command-list');
@@ -274,7 +275,7 @@ export function palette(mode = '') {
       rows
         .map(
           (x, i) =>
-            `<button data-index="${i}">${icon(x.glyph)}<span>${esc(x.label)}</span><small class="push">${esc(x.detail || (rank(x) < 100 ? '最近使用' : ''))}</small></button>`,
+            `<button data-index="${i}">${icon(x.glyph)}<span>${esc(x.label)}</span><small class="push tw-mono" translate="no">${esc(x.detail || (rank(x) < 100 ? '最近使用' : ''))}</small></button>`,
         )
         .join('') ||
       '<p class="empty">' +

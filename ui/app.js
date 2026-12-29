@@ -7,6 +7,7 @@ import { save as saveAppearance } from './appearance.js';
 const windows = () => !app.platform || app.platform === 'windows';
 import '@xterm/xterm/css/xterm.css';
 import './style.css';
+import './shell.css';
 import { renderRail, resetTools, windowAlerts } from './tools.js';
 import { extensionsPage, toggleExtensions, closeExtensions } from './extensions.js';
 import { uiTheme, loadAppearance, appearancePage, renderWidgets } from './appearance.js';
@@ -29,7 +30,8 @@ import {
   run,
   toast,
   closePanel,
-  address,
+  safeEndpoint,
+  safeNotice,
   copyText,
 } from './common.js';
 import {
@@ -62,7 +64,7 @@ import {
   openApprovals,
 } from './security.js';
 import { palette, toggleFocus, restoreTabs } from './commands.js';
-import { tree, bindTree, addDevice, deviceAction, environmentBadge } from './devices.js';
+import { tree, bindTree, addDevice, deviceAction, environmentBadge, deviceLink, rejectCredentials, hasCredentials, rememberRow } from './devices.js';
 import { minimizeDocument, documentBusy, showPending } from './document.js';
 import { showTransfers, paintTransfers, hasTransfers } from './transfers.js';
 import { fileAction } from './files.js';
@@ -88,6 +90,8 @@ export function refreshHome() {
 export function renderBar() {
   leaveBackup();
   const terminal = app.page === 'term';
+  const origin = document.activeElement.closest('#tabs [data-tab]');
+  const previousAction = document.activeElement.dataset.act;
   const tabScroll = $('#tabs')?.scrollLeft || 0;
   $('#bar').innerHTML = `<div id="tabs">
     <button class="tab-btn ${app.page === 'home' ? 'on' : ''}" data-act="home" title="首页">${icon('House')}${t('首页')}</button>
@@ -97,12 +101,17 @@ export function renderBar() {
         (
           tab,
         ) => `<div draggable="true" data-tab="${tab.id}" class="tab-btn ${terminal && tab === app.current ? 'on' : ''}">
-      <button data-act="tab" title="${esc(tab.title || nameOf(tab.active))}">${tab.pinned ? icon('Star', 12) : ''}<i class="dot ${tab.active.ready ? 'live' : ''}"></i><span>${esc(tab.title || nameOf(tab.active))}</span>${environmentBadge(device(tab.active.dev?.id))}${tab.panes.length > 1 ? icon('Columns2', 13) : ''}</button>
+      <button data-act="tab" title="${esc(tab.active.dev ? safeEndpoint(tab.active.dev) : safeNotice(tab.title || nameOf(tab.active)))}">${tab.pinned ? icon('Star', 12) : ''}<i class="dot ${tab.active.ready ? 'live' : ''}"></i><span>${esc(safeNotice(tab.title || nameOf(tab.active)))}</span>${environmentBadge(device(tab.active.dev?.id))}${tab.panes.length > 1 ? icon('Columns2', 13) : ''}</button>
       ${tab === app.current && terminal ? btn('rename-tab', 'Pencil', '重命名标签 F2') : ''}${btn('close-tab', 'X', '关闭标签')}</div>`,
       )
       .join('')}</div>
     ${btn('launch', 'Plus', '新建连接 Ctrl Shift T')}${document.documentElement.dataset.frame === 'windows' ? '<div class="caption push">' + btn('frame-minimize', 'Minus', '最小化') + btn('frame-maximize', 'Square', '最大化或还原') + btn('frame-close', 'X', '关闭到托盘') + '</div>' : ''}`;
   $('#tabs').scrollLeft = tabScroll;
+  if (origin && !modal.open) {
+    const row = $$('[data-tab]').find((el) => el.dataset.tab === origin.dataset.tab);
+    const button = row && $('[data-act="' + previousAction + '"]', row);
+    (button || $('#tabs .on [data-act=tab]') || $('#tabs [data-act=home]'))?.focus();
+  }
   if (terminal) $('#tabs .on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   for (const el of $$('[data-tab]')) {
     el.oncontextmenu = (e) => {
@@ -190,7 +199,7 @@ function broadcast() {
           '">' +
           esc(p.dev.name) +
           ' · ' +
-          esc(p.tab.title || address(p.dev)) +
+          esc(p.tab.title || safeEndpoint(p.dev)) +
           (prod ? ' · 生产' : '') +
           '</label>',
       )
@@ -222,37 +231,45 @@ export function renderStatus() {
   const p = app.page === 'term' && active();
   const live = panes().filter((p) => p.ready).length;
   renderRail();
+  const count = (n) => '<span class="status-count">' + n + '</span>';
+  const focused = document.activeElement.closest('#status [data-act]')?.dataset.act;
   $('#status').innerHTML = `${
     p
       ? `<span>${icon('Terminal', 13)}${p.ready ? (p.dev ? 'SSH' : esc(nameOf(p))) : p.state === 'offline' ? '已断开' : '正在连接'}</span><span>${p.term.cols} × ${p.term.rows}</span><span>UTF-8</span>${btn('complete', 'ListFilter', '命令补全 Alt /', '补全', 'text')}`
-      : `<span class="version">TernTTY ${app.version}</span><span>${locale() === 'en' ? app.devices.length + ' hosts · ' + live + ' active' : app.devices.length + ' 台设备 · ' + live + ' 个活跃会话'}</span>`
+      : `<span class="version">TernTTY ${app.version}</span><span>${locale() === 'en' ? count(app.devices.length) + ' hosts · ' + count(live) + ' active' : count(app.devices.length) + ' 台设备 · ' + count(live) + ' 个活跃会话'}</span>`
   }
     <span id="widgets" hidden></span><i class="push"></i>${btn('notices', 'History', '通知中心')}${btn('palette', 'Command', '命令面板 Ctrl Shift P')}${btn('transfers', 'FolderSync', '传输任务')}<button id="update-hint" hidden></button><button data-act="security"><i class="dot ${app.enabled && !app.error ? 'live' : ''}"></i>MCP ${app.error ? '异常' : app.enabled ? t('运行中') : t('暂停')}</button>
-    <button data-act="approvals">${icon('Bell', 14)}${t('待审批')}${app.queue.length ? `<b>${app.queue.length}</b>` : ''}</button>
+    <button data-act="approvals">${icon('Bell', 14)}${t('待审批')}<b>${app.queue.length || ''}</b></button>
     ${btn('settings', 'Settings', '设置')}`;
   paintTransfers();
   renderWidgets();
   renderUpdates();
+  if (focused) $('#status [data-act="' + focused + '"]')?.focus({ preventScroll: true });
 }
 function launcher() {
   modal.className = 'launcher';
-  modal.setAttribute('aria-label', '新建连接');
-  modal.innerHTML = `<div class="heading"><h2>新建连接</h2>${btn('cancel', 'X', '关闭')}</div>
-    <div class="pick-body"><div class="searchbox">${icon('Search')}<input id="pick-search" autofocus autocomplete="off" placeholder="${t('搜索设备、分组或输入 user@host:port')}" aria-label="查找连接"></div>
+  modal.setAttribute('aria-label', t('新建连接'));
+  modal.innerHTML = `<div class="heading"><h2>${t('新建连接')}</h2>${btn('cancel', 'X', '关闭')}</div>
+    <div class="pick-body"><div class="searchbox">${icon('Search')}<input maxlength="512" id="pick-search" autofocus autocomplete="off" placeholder="${t('搜索设备、分组或输入 user@host:port')}" aria-label="查找连接"></div>
     <div class="pick-actions">
       <button data-pick="local">${icon('SquareTerminal')}${windows() ? 'PowerShell' : '本地终端'}</button>
       ${windows() ? `<button data-pick="wsl">${icon('Terminal')}WSL</button>` : ''}
-      <button data-pick="add">${icon('Server')}新建 SSH</button>
+      <button data-pick="add">${icon('Server')}${t('新建 SSH')}</button>
     </div>
     <small id="pick-heading"></small><div id="pick-list"></div></div>`;
   const search = $('#pick-search'),
     list = $('#pick-list');
   function draw() {
+    if (rejectCredentials(search)) {
+      list.replaceChildren();
+      $('#pick-heading').textContent = t('请勿在连接地址中包含密码');
+      return;
+    }
     const q = search.value.trim().toLowerCase();
     const recent = (app.recent || []).map((item) => device(item.id)).filter(Boolean);
     const matches = q
       ? app.devices.filter((d) =>
-          [d.name, app.folders.find((g) => g.id === d.group)?.name, address(d)].some((s) =>
+          [d.name, app.folders.find((g) => g.id === d.group)?.name, safeEndpoint(d)].some((s) =>
             s?.toLowerCase().includes(q),
           ),
         )
@@ -263,14 +280,14 @@ function launcher() {
     list.innerHTML =
       matches
         .map((d) => {
-          const live = panes().some(
-            (p) => !p.closed && p.state !== 'offline' && p.dev?.id === d.id,
-          );
-          return `<button data-pick="device" data-id="${esc(d.id)}"><i class="dot ${live ? 'live' : ''}"></i><span>${esc(d.name)}</span><small>${esc(address(d))}</small>${live ? '<small class="push">返回会话</small>' : ''}</button>`;
+          const endpoint = safeEndpoint(d);
+          return `<button data-pick="device" data-id="${esc(d.id)}" title="${esc(endpoint)}">
+            <span>${esc(safeNotice(d.name, endpoint))}</span>${environmentBadge(d)}
+            <small class="tw-mono" translate="no">${esc(endpoint)}</small>${deviceLink(d)}</button>`;
         })
         .join('') ||
       (q
-        ? `<button data-pick="quick">${icon('ArrowUpRight')}连接 <span>${esc(search.value.trim())}</span></button>`
+        ? `<button data-pick="quick">${icon('ArrowUpRight')}${t('连接')} <span>${esc(safeEndpoint(search.value.trim()))}</span></button>`
         : '<p>暂无连接记录，可以先添加 SSH 设备。</p>');
   }
   search.oninput = draw;
@@ -288,6 +305,7 @@ function launcher() {
   };
   $('.pick-body').onclick = handle;
   $('.pick-body').onkeydown = (e) => {
+    if (e.isComposing) return;
     if (e.key === 'Enter' && e.target === search) {
       e.preventDefault();
       $('button', list)?.click();
@@ -304,19 +322,13 @@ function launcher() {
   modal.showModal();
   search.focus();
 }
-// Draw the flight lines once, using the active palette at paint time.
-const flightLines = Array.from(
-  { length: 21 },
-  (_, i) =>
-    `<path d="M0 ${49 + i * 0.7} C100 ${47 - i * 1.6} 142 ${98 - i * 1.1} 238 ${46 - i * 0.75} S340 ${4 + i * 4} 460 ${31 + i * 1.6}"/>`,
-).join('');
 function workspace() {
   return `<div class="launch">
-    <div class="wordmark"><img src="terntty.png" alt=""><h1>TernTTY</h1><svg class="flight" aria-hidden="true" viewBox="0 0 460 92" preserveAspectRatio="none">${flightLines}</svg></div>
+    <h1>TernTTY</h1>
     <form id="quick" class="searchbox">${icon('Search', 18)}
-    <input id="search-dev" placeholder="${t('搜索设备、分组或输入 user@host:port')}" aria-label="搜索或连接" autocomplete="off" spellcheck="false">
+    <input maxlength="512" id="search-dev" placeholder="${t('搜索设备、分组或输入 user@host:port')}" aria-label="搜索或连接" autocomplete="off" spellcheck="false">
     <kbd>${app.platform === 'macos' ? '⌘ K' : 'Ctrl K'}</kbd><button title="连接" aria-label="连接">${icon('CornerDownLeft')}</button></form>
-    <div class="launch-actions">${btn('add', 'Server', '添加 SSH 设备', '新建 SSH')}
+    <div class="launch-actions">${btn('add', 'Server', '添加 SSH 设备', '新建 SSH', 'primary')}
       ${btn('local', 'SquareTerminal', '新建本地终端', windows() ? 'PowerShell' : '本地终端')}
       ${windows() ? btn('wsl', 'Terminal', '新建 WSL 终端', 'WSL') : ''}</div>
     <div class="list-head">
@@ -329,13 +341,14 @@ function workspace() {
   </div>`;
 }
 function quickConnect(value) {
-  const dev = app.devices.find((d) => [d.name, d.host, address(d)].includes(value));
+  if (hasCredentials(value)) return toast(t('请勿在连接地址中包含密码'), true);
+  const dev = app.devices.find((d) => [d.name, d.host, safeEndpoint(d)].includes(value));
   if (dev) {
     openTarget(dev);
     return;
   }
-  const match = /^(?:([^@\s]+)@)?([\w.-]+)(?::(\d+))?$/.exec(value);
-  if (!match) {
+  const match = /^(?:([^:@\s]+)@)?([\w.-]+)(?::(\d+))?$/.exec(value);
+  if (!match || !safeEndpoint(value)) {
     toast('请输入 SSH 别名或 user@host:port', true);
     return;
   }
@@ -356,12 +369,12 @@ function preferences() {
   const ttlChoices = [...new Set([30, 60, 90, 120, 180, 240, 300, ttl])].sort((a, b) => a - b);
   const check = (key, title, help, defaultOn = true) =>
     `<label class="pref"><span>${t(title)}<small>${help}</small></span><input type="checkbox" name="${key}" ${(app.prefs[key] ?? defaultOn) ? 'checked' : ''}></label>`;
-  $('#security-content').innerHTML = `<div class="prefs">
+  $('#security-content').innerHTML = `<div class="prefs general-prefs">
     <label class="pref"><span>语言 · Language<small>英文预览仅覆盖主要操作，部分说明和插件仍显示中文。</small></span><select name="language"><option value="zh-CN">简体中文</option><option value="en" ${locale() === 'en' ? 'selected' : ''}>English · Preview</option></select></label>
-    <label class="pref"><span>界面缩放</span><select name="scale">${[90, 100, 110, 125, 150].map((n) => '<option value="' + n + '" ' + (n === (app.prefs.scale || 100) ? 'selected' : '') + '>' + n + '%</option>').join('')}</select></label>
+    <label class="pref"><span>${t('界面缩放')}</span><select name="scale">${[90, 100, 110, 125, 150].map((n) => '<option value="' + n + '" ' + (n === (app.prefs.scale || 100) ? 'selected' : '') + '>' + n + '%</option>').join('')}</select></label>
     ${check('highContrast', '高对比度', '提高次要文字、边界和键盘焦点的可见性', false)}
-    <div class="pref"><span>帮助与反馈<small>仅复制版本、平台、会话数量和功能状态，可先预览。</small></span><button class="btn" id="diagnostics">诊断信息</button><button class="btn" id="shortcuts">快捷键</button></div>
-    <h3>${t('软件更新')}</h3><div class="pref"><span>TernTTY v${esc(app.version)}<small id="update-state"></small></span><button class="btn" id="update-check">${t('检查更新')}</button><button class="btn primary" id="update-view" hidden></button></div>
+    <div class="pref"><span>帮助与反馈<small>仅复制版本、平台、会话数量和功能状态，可先预览。</small></span><div class="pref-actions"><button class="btn" id="diagnostics">诊断信息</button><button class="btn" id="shortcuts">${t('快捷键')}</button></div></div>
+    <h3>${t('软件更新')}</h3><div class="pref"><span>TernTTY v${esc(app.version)}<small id="update-state"></small></span><div class="pref-actions"><button class="btn" id="update-check">${t('检查更新')}</button><button class="btn primary" id="update-view" hidden></button></div></div>
     ${check('autoUpdate', '自动检查更新', '启动后和每隔 24 小时检查应用，在插件中心检查官方插件。不会自动安装。')}
     <h3>${t('启动')}</h3>
     <label class="pref"><span>${t('登录系统时启动 TernTTY')}<small>在后台运行，不自动连接 SSH 设备。</small></span><input name="autostart" type="checkbox" disabled></label>
@@ -420,7 +433,7 @@ function preferences() {
           .map(
             ([key, label]) =>
               '<label class="pref">' +
-              label +
+              t(label) +
               '<input style="width:72px" maxlength="1" name="' +
               key +
               '" value="' +
@@ -553,14 +566,19 @@ function commands() {
 }
 function rename(tab) {
   if (!tab) return;
+  const keyboardTab = document.activeElement.closest('#tabs, .action-menu');
   dialog(
     '重命名标签',
     field('标签名称', 'title', tab.title || '', nameOf(tab.active)),
     '保存',
     (form) => {
       tab.title = form.get('title').trim().slice(0, 40);
+      modal.close();
       renderBar();
       saveLayout();
+      if (keyboardTab)
+        $('#tabs [data-tab="' + CSS.escape(tab.id) + '"] [data-act=tab]')?.focus();
+      return false;
     },
   );
   const input = $('[name=title]', modal);
@@ -577,6 +595,7 @@ export function render() {
   $('#home').hidden = terminal;
   syncWorkspace();
   if (terminal) return;
+  const restoreRow = rememberRow();
   $('#home').innerHTML = app.page === 'home' ? workspace() : securityPage();
   if (app.page === 'security') {
     setupSearch();
@@ -590,14 +609,18 @@ export function render() {
   }
   bindTree();
   tree();
+  restoreRow?.();
   $('#quick').onsubmit = (e) => {
     e.preventDefault();
-    const value = $('#search-dev').value.trim();
-    if (value && app.devices.some((d) => [d.name, d.host, address(d)].includes(value)))
+    const input = $('#search-dev');
+    if (rejectCredentials(input)) return;
+    const value = input.value.trim();
+    if (!value) return;
+    if (app.devices.some((d) => [d.name, d.host, safeEndpoint(d)].includes(value)))
       return quickConnect(value);
     const first = $('#groups [data-act=connect],#groups [data-act=resume]');
     if (first) first.click();
-    else if (value) quickConnect(value);
+    else quickConnect(value);
   };
 }
 export async function reload() {
@@ -769,6 +792,7 @@ async function act(target) {
     case 'subgroup':
     case 'remove-group':
     case 'fold':
+    case 'device-more':
     case 'favorite':
     case 'move':
     case 'policy':
@@ -792,9 +816,25 @@ async function act(target) {
     case 'tab':
       selectTab(tab);
       break;
-    case 'close-tab':
+    case 'close-tab': {
+      const fromKeyboard = target.matches(':focus-visible');
+      const index = app.tabs.indexOf(tab);
+      const neighbor = app.tabs[index + 1] || app.tabs[index - 1];
       closeTab(tab);
+      // selectTab schedules terminal focus on the next frame. Keep keyboard
+      // navigation in the strip only when the close originated there.
+      const restore = () => {
+        if (!fromKeyboard || app.tabs.includes(tab)) return;
+        requestAnimationFrame(() => {
+          if (modal.open || !document.activeElement.matches('body, #tabs button, .xterm-helper-textarea')) return;
+          const row = $$('[data-tab]').find((el) => el.dataset.tab === neighbor?.id);
+          (row ? $('[data-act=tab]', row) : $('#tabs [data-act=home]'))?.focus();
+        });
+      };
+      if (modal.open) modal.addEventListener('close', restore, { once: true });
+      else restore();
       break;
+    }
     default:
       sessionAction(action, target);
   }
@@ -806,7 +846,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener(
   'keydown',
   (e) => {
-    if (modal.open || $('.action-menu')) return;
+    if (e.isComposing || modal.open || $('.action-menu')) return;
     const key = e.key.toLowerCase();
     if (
       key === 'escape' &&
@@ -859,7 +899,7 @@ document.addEventListener(
       return;
     }
     if (!e.shiftKey) return;
-    const action = {
+    const shortcuts = {
       p: () => palette(),
       j: toggleFocus,
       t: launcher,
@@ -867,11 +907,9 @@ document.addEventListener(
       w: () => app.page === 'term' && closePane(active()),
       f: () => app.page === 'term' && showSearch(),
       d: () => app.page === 'term' && newTab(active().dev, 'row', active().wsl),
-    }[
-      app.prefs.shortcuts
-        ? Object.keys(app.prefs.shortcuts).find((k) => app.prefs.shortcuts[k] === key)
-        : key
-    ];
+    };
+    const binding = Object.keys(shortcuts).find((k) => (app.prefs.shortcuts?.[k] || k) === key);
+    const action = shortcuts[binding];
     if (action) {
       e.preventDefault();
       e.stopPropagation();
